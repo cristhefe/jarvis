@@ -473,3 +473,29 @@ def test_youtube_recebe_o_segundo_de_inicio() -> None:
     tocador, _ = _tocador(_Spotify(), abrir, conectado=False)
     assert tocador.tocar("", pm.YOUTUBE_PADRAO, 20, 6) == "youtube"
     assert recebidos == [(pm.YOUTUBE_PADRAO, 20.0, 6.0)]
+
+
+def test_fechar_o_jarvis_no_meio_da_musica_pausa_o_spotify() -> None:
+    """Fechou antes do fade: a musica das palmas nao pode seguir tocando sozinha."""
+    falso = _Spotify(volume=64)
+    pausas: list[str] = []
+
+    def dormir(segundos: float) -> None:
+        if not pausas:  # "fecha" durante a espera da musica (antes do fade)
+            pausas.append("fechou")
+            pm._restaurar_ao_sair()
+
+    tocador = TocadorPalmas(cliente=_cliente(falso), dormir=dormir)
+    tocador.tocar("rock", "", 20)
+    caminhos = falso.caminhos()
+    assert caminhos.count("PUT /me/player/pause") >= 1
+    assert caminhos.index("PUT /me/player/pause") < caminhos.index("PUT /me/player/volume")
+    assert pm._tocando is None  # terminou: nada pendente
+
+
+def test_sem_musica_tocando_fechar_nao_mexe_no_spotify() -> None:
+    falso = _Spotify(volume=64)
+    pm._marcar_tocando(None)
+    pm._guardar_volume_pendente(None, None)
+    pm._restaurar_ao_sair()
+    assert falso.caminhos() == []

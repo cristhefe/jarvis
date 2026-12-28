@@ -134,6 +134,15 @@ def _duracao_para_tocar(valor: object) -> float:
 # musica e daemon e o ``finally`` dela nao roda). ``atexit`` devolve uma vez, sem travar.
 _trava_pendente = threading.Lock()
 _pendente: tuple[Any, int] | None = None
+# Tocador cuja musica das palmas esta tocando no Spotify e ainda nao foi pausada (o Jarvis pode
+# fechar antes do fade: sem isso a musica seguiria tocando sozinha).
+_tocando: Any = None
+
+
+def _marcar_tocando(tocador: Any) -> None:
+    global _tocando
+    with _trava_pendente:
+        _tocando = tocador
 
 
 def _guardar_volume_pendente(tocador: Any, volume: int | None) -> None:
@@ -143,9 +152,14 @@ def _guardar_volume_pendente(tocador: Any, volume: int | None) -> None:
 
 
 def _restaurar_ao_sair() -> None:
-    """Ao fechar o Jarvis: devolve o volume do Spotify se o fade ficou pela metade."""
+    """Ao fechar o Jarvis: pausa a musica das palmas que ainda toca e devolve o volume."""
     with _trava_pendente:
-        pendente = _pendente
+        pendente, tocando = _pendente, _tocando
+    if tocando is not None:
+        try:
+            tocando._cliente.chamar("PUT", "/me/player/pause")
+        except Exception:  # noqa: BLE001 - saindo: so tenta uma vez
+            pass
     if pendente is None:
         return
     tocador, volume = pendente
@@ -227,6 +241,7 @@ class TocadorPalmas:
         if not resposta.startswith("Pronto"):
             raise ErroSpotify(resposta)
         logger.info("palmas: tocando no Spotify")
+        _marcar_tocando(self)
         if inicio > 0:
             self._pular_para(inicio)
         if sem_aparelho_ativo:
@@ -310,6 +325,7 @@ class TocadorPalmas:
                     logger.info("palmas: fade do Spotify falhou; pausando direto")
             self._pausar()
         finally:
+            _marcar_tocando(None)
             if volume is not None:
                 self._devolver_volume(volume)
                 _guardar_volume_pendente(None, None)

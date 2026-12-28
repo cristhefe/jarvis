@@ -21,6 +21,9 @@ em [docs/DIARIO.md](docs/DIARIO.md).
     e três palmas.
   - Ele não escuta palmas enquanto fala, com o microfone no mudo ou enquanto a música das
     palmas toca.
+  - Fechar o Jarvis com a música das palmas tocando pausa o Spotify e devolve o volume.
+  - Palmas bem secas (som que some em menos de 10 ms) também valem, desde que fortes; clique de
+    mouse e tecla continuam sendo ignorados.
   - Campos na engrenagem: ligar, música no Spotify, link do YouTube, **segundo onde a música
     começa** (padrão 5, para já entrar na guitarra; 0 a 300) e segundos de música antes de
     abaixar (5 a 60). Variável opcional `JARVIS_PALMAS`.

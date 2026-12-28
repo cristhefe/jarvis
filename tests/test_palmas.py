@@ -277,3 +277,26 @@ def test_palma_com_eco_de_sala_ainda_vale() -> None:
     for t in (1.0, 1.4):
         por(base, palma(0.12, tau_ms=20, semente=60)[: int(0.04 * TAXA)], t + 0.05)
     assert len(disparos(base)) == 1
+
+
+def _rajada_seca(pico: float, ms: float, semente: int) -> list[float]:
+    """Palma bem seca: ruido "cheio" por ``ms`` e corte rapido (sem eco)."""
+    rng = random.Random(semente)
+    n = int(ms * TAXA / 1000)
+    return [rng.uniform(-1.0, 1.0) * pico for _ in range(n)]
+
+
+def test_palma_seca_e_forte_vale_mesmo_caindo_em_10_ms() -> None:
+    """Microfone real (28/12): palmas secas caem em <10 ms, com crista ~2,6-3,9 e RMS alto."""
+    base = fundo(3.0)
+    por(base, _rajada_seca(0.6, 9, 70), 1.0)
+    por(base, _rajada_seca(0.5, 9, 71), 1.3)
+    assert len(disparos(base)) == 1
+
+
+def test_rajada_seca_fraca_continua_nao_valendo() -> None:
+    """A excecao da palma seca exige forca: dois toques fracos e curtos nao disparam."""
+    base = fundo(3.0)
+    por(base, _rajada_seca(0.08, 9, 72), 1.0)
+    por(base, _rajada_seca(0.08, 9, 73), 1.3)
+    assert disparos(base) == []

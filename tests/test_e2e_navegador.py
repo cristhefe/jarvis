@@ -836,3 +836,298 @@ def test_anti_eco_na_engrenagem(abrir: Any, pastas: dict[str, Path]) -> None:
     assert m.ate("document.getElementById('config-status').classList.contains('ok')", 8000)
     assert m.carregar().anti_eco is True
     _sem_erros(m)
+
+
+def test_palmas_na_engrenagem_salva_e_reabre(abrir: Any, pastas: dict[str, Path]) -> None:
+    """Engrenagem > Geral > Palmas: padroes vindos do Python, validacao, salvar e reabrir."""
+    from jarvis import palmas_musica
+
+    _configurar(pastas)
+    m = abrir()
+    m.pg.click("#btn-config")
+    m.pg.click("#cfg-aba-geral")
+    assert m.ate("document.getElementById('cfg-palmas-spotify').value !== ''")
+    assert not m.pg.is_checked("#cfg-palmas")
+    assert m.pg.input_value("#cfg-palmas-spotify") == palmas_musica.SPOTIFY_PADRAO
+    assert m.pg.input_value("#cfg-palmas-youtube") == palmas_musica.YOUTUBE_PADRAO
+    assert m.pg.input_value("#cfg-palmas-duracao") == str(palmas_musica.DURACAO_PADRAO)
+    # a secao Palmas vem logo depois do Som, com o mesmo visual das outras
+    titulos = m.pg.eval_on_selector_all("#cfg-painel-geral h2", "hs => hs.map(h => h.textContent)")
+    assert titulos[titulos.index("Som") + 1] == "Palmas (modo Tony Stark)"
+    # link que nao e do YouTube: recusa com a mensagem do Python e nada e salvo
+    m.pg.check("#cfg-palmas")
+    m.pg.fill("#cfg-palmas-youtube", "https://exemplo.com/video")
+    m.pg.click("#config-salvar")
+    assert m.ate("document.getElementById('config-status').classList.contains('erro')", 8000)
+    assert "YouTube" in m.texto("config-status")
+    assert m.carregar().palmas is False
+    # agora valido
+    m.pg.fill("#cfg-palmas-spotify", "Thunderstruck AC/DC")
+    m.pg.fill("#cfg-palmas-youtube", "https://youtu.be/dQw4w9WgXcQ")
+    m.pg.fill("#cfg-palmas-duracao", "30")
+    m.pg.click("#config-salvar")
+    assert m.ate("document.getElementById('config-status').classList.contains('ok')", 8000)
+    s = m.carregar()
+    assert (s.palmas, s.palmas_spotify, s.palmas_duracao) == (True, "Thunderstruck AC/DC", 30)
+    assert s.palmas_youtube == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    _sem_erros(m)
+    # reabre o Jarvis: a engrenagem mostra o que foi salvo
+    m2 = abrir()
+    m2.pg.click("#btn-config")
+    m2.pg.click("#cfg-aba-geral")
+    assert m2.ate("document.getElementById('cfg-palmas').checked")
+    assert m2.pg.input_value("#cfg-palmas-spotify") == "Thunderstruck AC/DC"
+    assert m2.pg.input_value("#cfg-palmas-youtube") == s.palmas_youtube
+    assert m2.pg.input_value("#cfg-palmas-duracao") == "30"
+    _sem_erros(m2)
+
+
+def test_badge_das_palmas_aparece_e_some(abrir: Any, pastas: dict[str, Path]) -> None:
+    """``window.jarvis.palmas()`` (mandado pela OrbWindow.on_palmas) mostra 👏 no topo."""
+    _configurar(pastas)
+    m = abrir()
+    assert m.pg.eval_on_selector("#badge-palmas", "b => b.hidden") is True
+    m.janela.on_palmas()
+    assert m.ate("!document.getElementById('badge-palmas').hidden", 3000)
+    assert m.visivel("#badge-palmas") and m.texto("badge-palmas") == "👏"
+    assert m.ate("document.getElementById('badge-palmas').hidden", 4000)
+    _sem_erros(m)
+
+
+# ------------------------------------------------------------------ palmas: QA
+def _abrir_geral(m: Mesa) -> None:
+    m.pg.click("#btn-config")
+    m.pg.click("#cfg-aba-geral")
+    assert m.ate("document.getElementById('cfg-palmas-spotify').value !== ''")
+
+
+def _salvar_e_esperar(m: Mesa, classe: str, texto: str = "") -> str:
+    """Clica em Salvar (status limpo antes) e espera o status com a ``classe`` (e o texto)."""
+    m.pg.evaluate(
+        "() => { const s = document.getElementById('config-status');"
+        " s.textContent = ''; s.classList.remove('ok', 'erro'); }"
+    )
+    m.pg.click("#config-salvar")
+    condicao = f"document.getElementById('config-status').classList.contains('{classe}')"
+    if texto:
+        alvo = json.dumps(texto)
+        condicao += f" && document.getElementById('config-status').textContent.includes({alvo})"
+    assert m.ate(condicao, 8000), m.texto("config-status")
+    return m.texto("config-status")
+
+
+def test_palmas_valores_invalidos_mostram_a_mensagem_na_tela(
+    abrir: Any, pastas: dict[str, Path]
+) -> None:
+    """Cada valor ruim mostra a mensagem certa do Python, nada e salvo e nao ha erro de JS."""
+    from jarvis.ui import api_config
+
+    _configurar(pastas)
+    m = abrir()
+    _abrir_geral(m)
+    m.pg.check("#cfg-palmas")
+    casos = [
+        ("#cfg-palmas-duracao", "61", api_config.MSG_PALMAS_DURACAO),
+        ("#cfg-palmas-duracao", "4", api_config.MSG_PALMAS_DURACAO),
+        ("#cfg-palmas-duracao", "5.5", api_config.MSG_PALMAS_DURACAO),
+        ("#cfg-palmas-duracao", "", api_config.MSG_PALMAS_DURACAO),
+        ("#cfg-palmas-spotify", "", api_config.MSG_PALMAS_SPOTIFY),
+        ("#cfg-palmas-spotify", "   ", api_config.MSG_PALMAS_SPOTIFY),
+        (
+            "#cfg-palmas-youtube",
+            "www.youtube.com/watch?v=dQw4w9WgXcQ",
+            api_config.MSG_PALMAS_YOUTUBE,
+        ),
+        ("#cfg-palmas-youtube", "https://youtu.be/curto", api_config.MSG_PALMAS_YOUTUBE),
+        (
+            "#cfg-palmas-youtube",
+            "https://www.youtube.com/watch?v= dQw4w9WgXcQ",
+            api_config.MSG_PALMAS_YOUTUBE,
+        ),
+    ]
+    bons = {
+        "#cfg-palmas-duracao": "20",
+        "#cfg-palmas-spotify": "Back in Black AC/DC",
+        "#cfg-palmas-youtube": "https://www.youtube.com/watch?v=pAgnJDJN4VA",
+    }
+    for seletor, ruim, mensagem in casos:
+        for campo, valor in bons.items():
+            m.pg.fill(campo, valor)
+        m.pg.fill(seletor, ruim)
+        assert _salvar_e_esperar(m, "erro", mensagem) == mensagem, (seletor, ruim)
+        assert m.visivel("#config-status")
+        assert preferencias.carregar().get("palmas") is None, (seletor, ruim)  # nada salvo
+    assert m.carregar().palmas is False
+    _sem_erros(m)
+
+
+def test_palmas_duracao_nos_limites_5_e_60(abrir: Any, pastas: dict[str, Path]) -> None:
+    _configurar(pastas)
+    m = abrir()
+    _abrir_geral(m)
+    for valor in (5, 60):
+        m.pg.fill("#cfg-palmas-duracao", str(valor))
+        _salvar_e_esperar(m, "ok")
+        assert m.carregar().palmas_duracao == valor
+    _sem_erros(m)
+
+
+def test_palmas_salvar_fechar_e_reabrir_na_mesma_janela(
+    abrir: Any, pastas: dict[str, Path]
+) -> None:
+    """Link com espacos e &t=/&list=: salva o canonico; fechar e reabrir mostra o que vale."""
+    _configurar(pastas)
+    m = abrir()
+    _abrir_geral(m)
+    m.pg.check("#cfg-palmas")
+    m.pg.fill("#cfg-palmas-spotify", "  Highway   to Hell  ")
+    m.pg.fill(
+        "#cfg-palmas-youtube",
+        "  https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30s&list=PLx0sYbCqOb8TBPRdmBHs5I  ",
+    )
+    m.pg.fill("#cfg-palmas-duracao", "45")
+    _salvar_e_esperar(m, "ok")
+    s = m.carregar()
+    assert (s.palmas, s.palmas_spotify, s.palmas_duracao) == (True, "Highway to Hell", 45)
+    assert s.palmas_youtube == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    m.pg.click("#config-fechar")
+    assert m.ate("document.getElementById('config').hidden")
+    _abrir_geral(m)
+    assert m.pg.is_checked("#cfg-palmas")
+    assert m.pg.input_value("#cfg-palmas-spotify") == "Highway to Hell"
+    assert m.pg.input_value("#cfg-palmas-duracao") == "45"
+    assert m.pg.input_value("#cfg-palmas-youtube") == s.palmas_youtube
+    # salvar de novo sem mexer: nada mudou (a deteccao de "sujo" nao se confunde com o link)
+    m.pg.click("#config-salvar")
+    assert m.ate("document.getElementById('config-status').textContent.includes('Nada mudou')")
+    _sem_erros(m)
+
+
+def test_palmas_reabrir_mostra_o_link_canonico_salvo(abrir: Any, pastas: dict[str, Path]) -> None:
+    """Depois de salvar, reabrir a engrenagem mostra o link canonico (nao o texto colado)."""
+    _configurar(pastas)
+    m = abrir()
+    _abrir_geral(m)
+    m.pg.fill("#cfg-palmas-youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30s")
+    _salvar_e_esperar(m, "ok")
+    m.pg.click("#config-fechar")
+    assert m.ate("document.getElementById('config').hidden")
+    _abrir_geral(m)
+    assert m.pg.input_value("#cfg-palmas-youtube") == m.carregar().palmas_youtube
+
+
+def test_palmas_mudanca_nao_salva_avisa_ao_fechar(abrir: Any, pastas: dict[str, Path]) -> None:
+    _configurar(pastas)
+    m = abrir()
+    _abrir_geral(m)
+    m.pg.fill("#cfg-palmas-duracao", "33")
+    m.pg.click("#config-fechar")
+    assert m.ate("document.getElementById('config-status').textContent.includes('não salvas')")
+    assert m.visivel("#config")
+    m.pg.click("#config-fechar")  # de novo: descarta
+    assert m.ate("document.getElementById('config').hidden")
+    _abrir_geral(m)
+    assert m.pg.input_value("#cfg-palmas-duracao") == "20"
+    assert m.carregar().palmas_duracao == 20
+    _sem_erros(m)
+
+
+def test_palmas_env_sim_com_preferencia_desligada(
+    abrir: Any, pastas: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """JARVIS_PALMAS=sim no ambiente: a engrenagem mostra ligado e avisa ao tentar desligar."""
+    monkeypatch.setenv("JARVIS_PALMAS", "sim")
+    _configurar(pastas, palmas=False)
+    m = abrir()
+    _abrir_geral(m)
+    assert m.ate("document.getElementById('cfg-palmas').checked")
+    m.pg.uncheck("#cfg-palmas")
+    texto = _salvar_e_esperar(m, "ok")
+    assert "JARVIS_PALMAS" in texto
+    assert m.carregar().palmas is True  # o ambiente continua mandando
+    _sem_erros(m)
+
+
+def test_palmas_preferencias_corrompidas_abrem_os_padroes(
+    abrir: Any, pastas: dict[str, Path]
+) -> None:
+    from jarvis import palmas_musica
+
+    _configurar(
+        pastas,
+        palmas="sim",
+        palmas_spotify=["lixo"],
+        palmas_youtube="javascript:alert(1)",
+        palmas_duracao=999,
+    )
+    m = abrir()
+    _abrir_geral(m)
+    assert not m.pg.is_checked("#cfg-palmas")
+    assert m.pg.input_value("#cfg-palmas-spotify") == palmas_musica.SPOTIFY_PADRAO
+    assert m.pg.input_value("#cfg-palmas-youtube") == palmas_musica.YOUTUBE_PADRAO
+    assert m.pg.input_value("#cfg-palmas-duracao") == str(palmas_musica.DURACAO_PADRAO)
+    assert "javascript" not in m.pg.content()
+    _sem_erros(m)
+
+
+def test_badge_das_palmas_renova_e_aguenta_rajada(abrir: Any, pastas: dict[str, Path]) -> None:
+    """Palmas seguidas renovam o badge; rajada de chamadas e engrenagem aberta sem erro de JS."""
+    _configurar(pastas)
+    m = abrir()
+    m.pg.evaluate("window.jarvis.palmas()")
+    m.pg.wait_for_timeout(1000)
+    m.pg.evaluate("window.jarvis.palmas()")  # renova: conta 1,5 s a partir daqui
+    m.pg.wait_for_timeout(800)  # 1,8 s depois da 1a: sem renovar ja teria sumido
+    assert m.pg.eval_on_selector("#badge-palmas", "b => b.hidden") is False
+    assert m.ate("document.getElementById('badge-palmas').hidden", 3000)
+    m.pg.evaluate("for (let i = 0; i < 200; i++) window.jarvis.palmas()")
+    assert m.pg.eval_on_selector("#badge-palmas", "b => b.hidden") is False
+    assert m.ate("document.getElementById('badge-palmas').hidden", 3000)
+    # com a engrenagem aberta, pela OrbWindow de verdade
+    _abrir_geral(m)
+    m.janela.on_palmas()
+    assert m.ate("!document.getElementById('badge-palmas').hidden", 3000)
+    assert m.pg.get_attribute("#badge-palmas", "role") == "status"
+    assert m.ate("document.getElementById('badge-palmas').hidden", 3000)
+    _sem_erros(m)
+
+
+def test_abrir_com_o_windows_so_aparece_no_windows(abrir: Any, pastas: dict[str, Path]) -> None:
+    """Fora do Windows a opcao some; no Windows, marcar e salvar liga na hora."""
+    _configurar(pastas)
+    m = abrir()
+    m.pg.click("#btn-config")
+    m.pg.click("#cfg-aba-geral")
+    assert m.pg.eval_on_selector("#cfg-inicio-bloco", "b => b.hidden") is True
+    _sem_erros(m)
+
+
+def test_abrir_com_o_windows_liga_e_desliga(
+    abrir: Any, pastas: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis import inicio_windows
+
+    estado = {"ligado": False}
+    monkeypatch.setattr(inicio_windows, "disponivel", lambda: True)
+    monkeypatch.setattr(inicio_windows, "ligado", lambda registro=None: estado["ligado"])
+
+    def definir(ligar: bool, registro: Any = None) -> bool:
+        estado["ligado"] = ligar
+        return True
+
+    monkeypatch.setattr(inicio_windows, "definir", definir)
+    _configurar(pastas)
+    m = abrir()
+    m.pg.click("#btn-config")
+    m.pg.click("#cfg-aba-geral")
+    assert m.pg.eval_on_selector("#cfg-inicio-bloco", "b => b.hidden") is False
+    m.pg.check("#cfg-inicio")
+    m.pg.click("#config-salvar")
+    assert m.ate("document.getElementById('config-status').classList.contains('ok')", 8000)
+    assert estado["ligado"] is True
+    assert "junto com o Windows" in m.pg.inner_text("#config-status")
+    m.pg.uncheck("#cfg-inicio")
+    m.pg.click("#config-salvar")
+    assert m.ate("document.getElementById('config-status').textContent.includes('não abro')", 8000)
+    assert estado["ligado"] is False
+    _sem_erros(m)

@@ -31,7 +31,9 @@ from jarvis import (
     atualizacao,
     avisos,
     idiomas,
+    inicio_windows,
     mudo,
+    palmas_musica,
     personalidades,
     spotify,
     verificacao,
@@ -79,6 +81,7 @@ METODOS_PUBLICOS: tuple[str, ...] = (
     "aplicar_configuracao",
     "aviso_versao",
     "concluir_configuracao",
+    "definir_inicio_windows",
     "elevenlabs_desligar",
     "elevenlabs_listar_vozes",
     "elevenlabs_salvar",
@@ -119,8 +122,24 @@ MSG_IDIOMA = "Escolha um dos idiomas da lista."
 MSG_BARULHO = "Opção de ambiente barulhento inválida."
 MSG_PERSONALIDADE = "Escolha uma das personalidades da lista."
 MSG_CORES = "Escolha uma das cores do painel da lista."
+MSG_INICIO = "Não consegui mudar a abertura junto com o Windows. Tente de novo."
+MSG_INICIO_SO_WINDOWS = "Abrir junto com o Windows só funciona no Windows."
 MSG_SPOTIFY_OCUPADO = "Já tem um login do Spotify aberto no navegador. Termine aquele primeiro."
 MSG_ANTI_ECO = "Opção de anti-eco inválida."
+MSG_PALMAS = "Opção de palmas inválida."
+MSG_PALMAS_SPOTIFY = "Escreva a música do Spotify em uma linha só, com até 120 letras."
+MSG_PALMAS_YOUTUBE = (
+    "O link precisa ser de um vídeo do YouTube (youtube.com/watch?v=… ou youtu.be/…). "
+    "Deixe vazio para não usar o YouTube."
+)
+MSG_PALMAS_INICIO = (
+    f"O segundo onde a música começa precisa ser um número inteiro entre "
+    f"{palmas_musica.INICIO_MIN} e {palmas_musica.INICIO_MAX}."
+)
+MSG_PALMAS_DURACAO = (
+    f"Os segundos de música precisam ser um número inteiro entre {palmas_musica.DURACAO_MIN} "
+    f"e {palmas_musica.DURACAO_MAX}."
+)
 MSG_FONTE = "Escolha a voz do Google ou a voz do ElevenLabs."
 MSG_FONTE_SEM_EL = "Configure a voz do ElevenLabs na aba Voz personalizada antes de ligá-la."
 MSG_DADOS = "Dados inválidos."
@@ -201,6 +220,45 @@ def _texto(valor: object) -> str:
     return valor.strip() if isinstance(valor, str) else ""
 
 
+def _validar_palmas(dados: dict[str, Any], alteracoes: dict[str, Any]) -> str:
+    """Valida os 4 campos das palmas que vierem em ``dados`` e os poe em ``alteracoes``.
+
+    Devolve a mensagem de erro (``MSG_PALMAS*``) ou ``""`` se estiver tudo certo. O link do
+    YouTube e gravado sempre no formato canonico (nunca o texto colado pela pessoa).
+    """
+    if "palmas" in dados:
+        if not isinstance(dados["palmas"], bool):
+            return MSG_PALMAS
+        alteracoes[preferencias.CHAVE_PALMAS] = dados["palmas"]
+    if "palmas_spotify" in dados:
+        busca = palmas_musica.busca_valida(dados["palmas_spotify"])
+        if busca is None:
+            return MSG_PALMAS_SPOTIFY
+        alteracoes[preferencias.CHAVE_PALMAS_SPOTIFY] = busca
+    if "palmas_youtube" in dados:
+        link = dados["palmas_youtube"]
+        if not isinstance(link, str):
+            return MSG_PALMAS_YOUTUBE
+        if link.strip():
+            video = palmas_musica.id_youtube(link.strip())
+            if video is None:
+                return MSG_PALMAS_YOUTUBE
+            alteracoes[preferencias.CHAVE_PALMAS_YOUTUBE] = palmas_musica.url_youtube(video)
+        else:
+            alteracoes[preferencias.CHAVE_PALMAS_YOUTUBE] = ""
+    if "palmas_duracao" in dados:
+        duracao = palmas_musica.duracao_valida(dados["palmas_duracao"])
+        if duracao is None:
+            return MSG_PALMAS_DURACAO
+        alteracoes[preferencias.CHAVE_PALMAS_DURACAO] = duracao
+    if "palmas_inicio" in dados:
+        inicio = palmas_musica.inicio_valido(dados["palmas_inicio"])
+        if inicio is None:
+            return MSG_PALMAS_INICIO
+        alteracoes[preferencias.CHAVE_PALMAS_INICIO] = inicio
+    return ""
+
+
 def _estado_spotify() -> dict[str, Any]:
     cred = spotify.credenciais_salvas()
     return {
@@ -233,6 +291,12 @@ def estado_config(settings: Settings, prefs: dict[str, Any] | None = None) -> di
         "idiomas": idiomas.lista_para_janela(),
         "ambiente_barulhento": settings.ambiente_barulhento,
         "anti_eco": settings.anti_eco,
+        # Palmas (modo Tony Stark): o link do YouTube vem daqui (o HTML nao tem URL escrita).
+        "palmas": settings.palmas,
+        "palmas_spotify": settings.palmas_spotify,
+        "palmas_youtube": settings.palmas_youtube,
+        "palmas_duracao": settings.palmas_duracao,
+        "palmas_inicio": settings.palmas_inicio,
         "personalidade": settings.personalidade,
         "personalidades": personalidades.lista_para_janela(),
         # cores dos paineis (so da janela; "auto" segue a cor do visual)
@@ -240,6 +304,9 @@ def estado_config(settings: Settings, prefs: dict[str, Any] | None = None) -> di
         "cores_paineis": preferencias.lista_cores_para_janela(),
         # Spotify (opcional): nunca manda o token para a pagina, so se esta conectado.
         "spotify": _estado_spotify(),
+        # Abrir junto com o Windows: le o proprio registro (so no Windows a opcao aparece)
+        "iniciar_com_windows": inicio_windows.ligado(),
+        "iniciar_com_windows_disponivel": inicio_windows.disponivel(),
         "visual": visual,
         # "google" | "elevenlabs": qual voz o Jarvis usa agora (escolha da engrenagem).
         "fonte_voz": "elevenlabs" if settings.uses_elevenlabs else "google",
@@ -462,7 +529,7 @@ class ApiJs:
     # ----------------------------------------------------------- preferencias
     @_seguro(_falha)
     def salvar_preferencias(self, dados: object) -> dict[str, Any]:
-        """Salva ``{nome, voz, fone, idioma, personalidade, cores_painel, ...}``.
+        """Salva ``{nome, voz, fone, idioma, personalidade, cores_painel, palmas, ...}``.
 
         ``fonte_voz`` ("google" | "elevenlabs") escolhe qual voz o Jarvis usa sem apagar a
         chave do ElevenLabs: com "google", ele fala com a voz do Google escolhida aqui.
@@ -497,6 +564,9 @@ class ApiJs:
             if not isinstance(dados["anti_eco"], bool):
                 return {"ok": False, "mensagem": MSG_ANTI_ECO}
             alteracoes[preferencias.CHAVE_ANTI_ECO] = dados["anti_eco"]
+        erro_palmas = _validar_palmas(dados, alteracoes)
+        if erro_palmas:
+            return {"ok": False, "mensagem": erro_palmas}
         if "personalidade" in dados:
             if not personalidades.personalidade_valida(dados["personalidade"]):
                 return {"ok": False, "mensagem": MSG_PERSONALIDADE}
@@ -533,6 +603,7 @@ class ApiJs:
             preferencias.CHAVE_IDIOMA: ("JARVIS_IDIOMA", settings.idioma),
             preferencias.CHAVE_PERSONALIDADE: ("JARVIS_PERSONALIDADE", settings.personalidade),
             preferencias.CHAVE_ANTI_ECO: ("JARVIS_ANTI_ECO", settings.anti_eco),
+            preferencias.CHAVE_PALMAS: ("JARVIS_PALMAS", settings.palmas),
             preferencias.CHAVE_BARULHO: (
                 "JARVIS_AMBIENTE_BARULHENTO",
                 settings.ambiente_barulhento,
@@ -548,6 +619,18 @@ class ApiJs:
         return MSG_PREFS_DO_ENV.format(variaveis=", ".join(presas))
 
     # --------------------------------------------------------------- permissoes
+    # ------------------------------------------------------ abrir com o Windows
+    @_seguro(_falha)
+    def definir_inicio_windows(self, ligar: object) -> dict[str, Any]:
+        """Liga ou desliga abrir o Jarvis no login do Windows. Vale na hora (sem reconectar)."""
+        if not isinstance(ligar, bool):
+            return {"ok": False, "mensagem": MSG_DADOS}
+        if not inicio_windows.disponivel():
+            return {"ok": False, "mensagem": MSG_INICIO_SO_WINDOWS}
+        if not inicio_windows.definir(ligar):
+            return {"ok": False, "mensagem": MSG_INICIO}
+        return {"ok": True, "mensagem": "", "iniciar_com_windows": inicio_windows.ligado()}
+
     @_seguro(lambda: {"ok": False, "mensagem": MSG_ERRO, "permissoes": dict(permissoes.PADRAO)})
     def permissoes_estado(self) -> dict[str, Any]:
         """``{ok, permissoes, niveis, chaves, sempre_bloqueado}`` para a aba Permissoes."""

@@ -1,7 +1,8 @@
 """Testes das permissoes (tools/permissoes.py, gancho no ToolRegistry, PathGuard e ponte JS).
 
-Regra principal: PADRAO TUDO DESLIGADO. So ``current_time`` e sempre liberada; ferramenta fora
-do mapa fica bloqueada; a checagem acontece NA HORA DA CHAMADA.
+Regra principal: PADRAO TUDO DESLIGADO. So as leituras locais ``current_time`` e
+``check_computer_health`` ficam sempre liberadas; ferramenta fora do mapa fica bloqueada; a
+checagem acontece NA HORA DA CHAMADA.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ TUDO = {
 # Contrato da rodada 0.9: ferramenta -> o que precisa estar ligado.
 CONTRATO: dict[str, tuple[str, Any] | None] = {
     "current_time": None,
+    "check_computer_health": None,
     "list_open_apps": ("apps", True),
     "open_app": ("apps", True),
     "close_app": ("apps", True),
@@ -74,6 +76,8 @@ CONTRATO: dict[str, tuple[str, Any] | None] = {
     "spotify_add_to_queue": ("dia_a_dia", True),
     "look_at_screen": ("tela", True),
 }
+# Leituras locais seguras: liberadas mesmo com tudo desligado (na ordem do contrato).
+SEMPRE_LIBERADAS = ("current_time", "check_computer_health")
 
 
 class Fonte:
@@ -149,7 +153,7 @@ def test_mapa_conhece_todas_as_ferramentas_registradas(tmp_path: Path) -> None:
 
 def test_toda_ferramenta_tem_nome_amigavel_com_acento_quando_precisa() -> None:
     for nome in CONTRATO:
-        if nome != "current_time":
+        if nome not in SEMPRE_LIBERADAS:
             assert nome in permissoes.NOMES_AMIGAVEIS, nome
     assert permissoes.nome_amigavel("draft_email") == "preparar e-mails"
     assert permissoes.nome_amigavel("rm_rf") == permissoes.NOME_DESCONHECIDO
@@ -163,8 +167,8 @@ def test_mensagem_de_bloqueio_do_contrato() -> None:
 
 
 @pytest.mark.parametrize("ferramenta", sorted(CONTRATO))
-def test_tudo_desligado_so_libera_current_time(ferramenta: str) -> None:
-    assert permissoes.permitido(ferramenta, DESLIGADO) is (ferramenta == "current_time")
+def test_tudo_desligado_so_libera_leituras_locais(ferramenta: str) -> None:
+    assert permissoes.permitido(ferramenta, DESLIGADO) is (ferramenta in SEMPRE_LIBERADAS)
 
 
 @pytest.mark.parametrize("ferramenta", sorted(CONTRATO))
@@ -198,7 +202,7 @@ def test_cada_categoria_liga_so_as_suas(categoria: str) -> None:
 
 def test_outros_drives_nao_libera_ferramenta_nenhuma() -> None:
     ligado = {**DESLIGADO, "outros_drives": True}
-    assert [f for f in CONTRATO if permissoes.permitido(f, ligado)] == ["current_time"]
+    assert [f for f in CONTRATO if permissoes.permitido(f, ligado)] == list(SEMPRE_LIBERADAS)
 
 
 @pytest.mark.parametrize(
@@ -242,7 +246,7 @@ def test_registry_sem_arquivo_de_preferencias_bloqueia_tudo(tmp_path: Path, pref
     assert not prefs.exists()
     assert "Essa ação está desligada" not in reg.get("current_time")()
     for nome in reg.names:
-        if nome == "current_time":
+        if nome in SEMPRE_LIBERADAS:
             continue
         resultado = reg.get(nome)(*["x"] * _obrigatorios(reg, nome))
         assert resultado == permissoes.mensagem_bloqueio(nome), nome

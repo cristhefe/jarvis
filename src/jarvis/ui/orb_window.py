@@ -15,15 +15,17 @@ import html
 import json
 import logging
 import math
+import os
 import queue
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis import atualizacao, tela
+from jarvis import atualizacao, palmas_musica, tela
 from jarvis.assistants.observer import Speaker, State
 from jarvis.config import pasta_pacote
 from jarvis.errors import ConfigError
@@ -46,6 +48,34 @@ BACKGROUND = "#030605"
 LEVEL_INTERVAL_S = 1 / 30  # no maximo 30 atualizacoes de volume por segundo
 LEVEL_MIN_CHANGE = 0.02
 ABAS_CONFIG: tuple[str, ...] = ("geral", "permissoes", "chave", "elevenlabs", "sobre")
+
+# Janelinha da musica das palmas (YouTube): pequena, no canto superior direito, por cima.
+MUSICA_TITULO = "Jarvis · música"
+MUSICA_TAMANHO = (420, 260)
+MUSICA_MARGEM = 16
+MUSICA_PASSOS_FADE = 10
+# Sem isso o WebView2 so toca video com som depois de um clique na pagina.
+AUTOPLAY_ARG = "--autoplay-policy=no-user-gesture-required"
+VAR_ARGS_WEBVIEW2 = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+# Garante o play com volume cheio: o <video> do YouTube aparece um pouco depois do "loaded",
+# entao tenta por ate ~10 s. Sem URL nenhuma aqui (so mexe no video ja carregado).
+JS_MUSICA_PLAY = (
+    "(function(){var n=0;var t=setInterval(function(){n++;"
+    "var v=document.querySelector('video');"
+    "if(v){try{v.muted=false;v.volume=1;var p=v.play();if(p&&p.catch)p.catch(function(){});}"
+    "catch(e){}if(!v.paused||n>40)clearInterval(t);}else if(n>40){clearInterval(t);}"
+    "},250);})()"
+)
+# Pula a introducao: posiciona o video no segundo pedido assim que ele tiver duracao. So um
+# numero entra aqui (formatado pelo Python), nunca texto vindo de fora.
+JS_MUSICA_INICIO = (
+    "(function(){var n=0;var t=setInterval(function(){n++;"
+    "var v=document.querySelector('video');"
+    "if(v&&v.readyState>0){try{v.currentTime=%s;}catch(e){}clearInterval(t);}"
+    "else if(n>40){clearInterval(t);}},250);})()"
+)
+JS_MUSICA_VOLUME = "(function(){var v=document.querySelector('video');if(v){v.volume=%s;}})()"
+JS_MUSICA_PAUSA = "(function(){var v=document.querySelector('video');if(v){v.pause();}})()"
 
 MARCADOR_CONFIG = "/*JARVIS_CONFIG*/"
 MARCADOR_VISUAIS = "<!--JARVIS_VISUAIS-->"
@@ -153,6 +183,18 @@ def montar_html(
     return pagina
 
 
+def liberar_autoplay(ambiente: dict[str, str] | os._Environ[str] | None = None) -> None:
+    """Acrescenta ``AUTOPLAY_ARG`` aos argumentos do WebView2, sem apagar os que ja existem.
+
+    Precisa rodar antes do ``webview.start`` (o WebView2 le a variavel ao abrir).
+    """
+    env = os.environ if ambiente is None else ambiente
+    atuais = env.get(VAR_ARGS_WEBVIEW2, "").strip()
+    if AUTOPLAY_ARG in atuais.split():
+        return
+    env[VAR_ARGS_WEBVIEW2] = f"{atuais} {AUTOPLAY_ARG}".strip()
+
+
 class OrbWindow:
     """Janela do orb (1280x760, minimo 900x600). Implementa o ``AssistantObserver``.
 
@@ -185,6 +227,7 @@ class OrbWindow:
         self._commands: queue.Queue[str] = queue.Queue()  # estado, legendas e acoes, em ordem
         self._pending_level: str | None = None  # volume: so o mais recente importa
         self._pending_mic: str | None = None  # teste do microfone: so o mais recente importa
+        self._janela_musica: Any = None  # janelinha do YouTube das palmas (uma por vez)
         self._api = api if api is not None else ApiJs()
         self._api._ligar(janela=self)
         tela.definir_aviso(self.on_olhando_tela)  # "olhando a tela…" enquanto captura
@@ -200,6 +243,23 @@ class OrbWindow:
             background_color=BACKGROUND,
         )
         self._window.events.loaded += self._on_loaded
+        try:
+            # Fechou o Jarvis: fecha junto a janelinha da musica (senao o pywebview so termina
+            # quando ELA fechar, e o processo fica vivo com o microfone aberto).
+            self._window.events.closing += self._fechar_musica_ao_sair
+        except Exception:  # noqa: BLE001 - versao do pywebview sem o evento
+            logger.debug("janela sem o evento closing", exc_info=True)
+
+    def _fechar_musica_ao_sair(self) -> None:
+        with self._lock:
+            janela = self._janela_musica
+        if janela is not None and janela is not True:
+            self._fechar_musica(janela)
+
+    def musica_youtube_aberta(self) -> bool:
+        """True enquanto a janelinha do YouTube das palmas esta aberta."""
+        with self._lock:
+            return self._janela_musica is not None
 
     # ------------------------------------------------------------------ ciclo de vida
     def start(self, worker: Callable[[], None]) -> None:
@@ -210,6 +270,11 @@ class OrbWindow:
         """
         thread = threading.Thread(target=worker, name="jarvis-assistente", daemon=True)
         icon = str(ICON_FILE) if ICON_FILE.exists() else None
+        if sys.platform == "win32":
+            try:
+                liberar_autoplay()  # musica das palmas toca sem clique na janelinha
+            except Exception:  # noqa: BLE001 - sem isso so a musica do YouTube nao toca
+                logger.warning("nao consegui liberar o autoplay do WebView2", exc_info=True)
         try:
             self._webview.start(thread.start, icon=icon)
         finally:
@@ -293,6 +358,140 @@ class OrbWindow:
         if not isinstance(versao, str) or atualizacao.versao_tupla(versao) is None:
             return
         self._enqueue(f"window.jarvis.avisoVersao({json.dumps(versao)})")
+
+    # ------------------------------------------------------------------ palmas
+    def on_palmas(self) -> None:
+        """Duas palmas: a janela mostra o badge 👏 no topo por um instante."""
+        self._enqueue("window.jarvis.palmas()")
+
+    def tocar_youtube(self, url: str, duracao: float, inicio: float = 0.0) -> bool:
+        """Abre o YouTube numa janelinha por cima, toca ``duracao`` s, abaixa o volume e fecha.
+
+        So aceita o link canonico de ``palmas_musica.url_youtube`` (revalidado aqui). Nao
+        espera a musica: uma thread propria faz a espera, o fade e o ``destroy``. Nunca
+        levanta. Returns: True se a janela foi aberta.
+        """
+        try:
+            video = palmas_musica.id_youtube(url)
+            if video is None or url != palmas_musica.url_youtube(video):
+                logger.warning("musica das palmas: link recusado (nao e do YouTube)")
+                return False
+            segundos = float(duracao)
+            if not math.isfinite(segundos) or segundos <= 0:
+                logger.warning("musica das palmas: duracao invalida %r", duracao)
+                return False
+            segundos = min(segundos, float(palmas_musica.DURACAO_MAX))
+            comeco = palmas_musica._inicio_para_tocar(inicio)
+            with self._lock:
+                if self._janela_musica is not None:
+                    logger.info("musica das palmas: a janelinha ja esta aberta")
+                    return False
+                self._janela_musica = True  # reserva (a janela de verdade vem logo abaixo)
+            try:
+                janela = self._criar_janela_musica(palmas_musica.url_youtube(video), comeco)
+            except Exception:
+                with self._lock:
+                    self._janela_musica = None
+                raise
+            with self._lock:
+                self._janela_musica = janela
+            threading.Thread(
+                target=self._ciclo_musica,
+                args=(janela, segundos),
+                name="jarvis-musica",
+                daemon=True,
+            ).start()
+            logger.info("musica das palmas: YouTube aberto por %.0f s", segundos)
+            return True
+        except Exception:  # noqa: BLE001 - a musica nunca derruba o Jarvis
+            logger.warning("nao consegui abrir o YouTube das palmas", exc_info=True)
+            return False
+
+    def _criar_janela_musica(self, url: str, comeco: float = 0.0) -> Any:
+        """Cria a janelinha (canto superior direito, sempre por cima) e liga o play."""
+        largura, altura = MUSICA_TAMANHO
+        x: int | None = None
+        y: int | None = None
+        try:
+            tela_principal = self._webview.screens[0]
+            x = max(0, int(tela_principal.width) - largura - MUSICA_MARGEM)
+            y = MUSICA_MARGEM
+        except Exception:  # noqa: BLE001 - sem a medida da tela: o sistema escolhe o lugar
+            logger.debug("sem a medida da tela para a janelinha da musica", exc_info=True)
+        janela = self._webview.create_window(
+            MUSICA_TITULO,
+            url=url,
+            width=largura,
+            height=altura,
+            x=x,
+            y=y,
+            on_top=True,
+            background_color=BACKGROUND,
+        )
+
+        carregou = threading.Event()
+
+        def ao_carregar() -> None:
+            if carregou.is_set():
+                return  # so no primeiro carregamento (navegar nao volta o volume a 100%)
+            carregou.set()
+            try:
+                janela.evaluate_js(JS_MUSICA_PLAY)
+                if comeco > 0:
+                    janela.evaluate_js(JS_MUSICA_INICIO % f"{comeco:.1f}")
+            except Exception:  # noqa: BLE001 - o YouTube pode tocar sozinho mesmo assim
+                logger.debug("nao consegui dar play no YouTube das palmas", exc_info=True)
+
+        def ao_fechar() -> None:
+            with self._lock:
+                if self._janela_musica is janela:
+                    self._janela_musica = None
+
+        try:
+            janela.events.loaded += ao_carregar
+            janela.events.closed += ao_fechar
+        except Exception:  # noqa: BLE001 - versao do pywebview sem eventos
+            logger.debug("janelinha da musica sem eventos", exc_info=True)
+        return janela
+
+    def _ciclo_musica(
+        self, janela: Any, segundos: float, dormir: Callable[[float], None] = time.sleep
+    ) -> None:
+        """Thread da musica: espera, abaixa o volume do ``<video>`` ate 0 e fecha a janela."""
+        try:
+            dormir(segundos)
+            passo = palmas_musica.FADE_S / MUSICA_PASSOS_FADE
+            for i in range(MUSICA_PASSOS_FADE - 1, -1, -1):
+                if not self._musica_aberta(janela):
+                    return  # a pessoa fechou a janelinha antes
+                volume = i / MUSICA_PASSOS_FADE
+                try:
+                    janela.evaluate_js(JS_MUSICA_VOLUME % f"{volume:.2f}")
+                except Exception:  # noqa: BLE001 - segue o fade; no fim fecha de qualquer jeito
+                    logger.debug("falha no fade do YouTube", exc_info=True)
+                dormir(passo)
+            try:
+                janela.evaluate_js(JS_MUSICA_PAUSA)
+            except Exception:  # noqa: BLE001 - fecha mesmo sem pausar
+                logger.debug("falha ao pausar o YouTube", exc_info=True)
+        except Exception:  # noqa: BLE001 - a musica nunca derruba o Jarvis
+            logger.warning("falha na musica das palmas", exc_info=True)
+        finally:
+            self._fechar_musica(janela)
+
+    def _musica_aberta(self, janela: Any) -> bool:
+        with self._lock:
+            return self._janela_musica is janela
+
+    def _fechar_musica(self, janela: Any) -> None:
+        with self._lock:
+            if self._janela_musica is not janela:
+                return
+            self._janela_musica = None
+        try:
+            janela.destroy()
+        except Exception:  # noqa: BLE001 - janela ja fechada
+            logger.debug("falha ao fechar a janelinha da musica", exc_info=True)
 
     def abrir_configuracao(self, aba: str | None = None) -> None:
         """Abre o painel da engrenagem (``aba`` em ``ABAS_CONFIG``; None = a primeira)."""

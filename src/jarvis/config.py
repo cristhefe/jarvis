@@ -7,8 +7,8 @@ Ordem de prioridade (a primeira fonte que tiver o valor ganha):
 3. ``.env`` da pasta do usuario (``%APPDATA%\\Jarvis\\.env``), onde a janela de configuracao
    salva as chaves.
 
-Para voz, nome, idioma, fone de ouvido e ambiente barulhento, se nenhuma das fontes acima
-definir o valor, vale o que foi
+Para voz, nome, idioma, fone de ouvido, ambiente barulhento e palmas, se nenhuma das fontes
+acima definir o valor, vale o que foi
 escolhido na janela (``preferencias.json``) e, por fim, o padrao.
 
 Quando o Jarvis roda congelado (instalador feito com PyInstaller, ``sys.frozen``), nao existe
@@ -27,6 +27,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from jarvis import cofre
 from jarvis.errors import ConfigError
 
 # Valores de exemplo que significam "a chave ainda nao foi colada".
@@ -130,6 +131,12 @@ PREBUFFER_MAX_MS = 600
 _SEGREDOS: frozenset[str] = frozenset(
     {"GEMINI_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"}
 )
+# Segredos que a janela grava cifrados (DPAPI, veja jarvis.cofre): abertos em memoria aqui,
+# venham de onde vierem (ambiente, .env do projeto ou do usuario). Igual a
+# ``armazenamento.SEGREDOS_CIFRADOS`` (um teste garante).
+_SEGREDOS_CIFRADOS: frozenset[str] = frozenset(
+    {"GEMINI_API_KEY", "ELEVENLABS_API_KEY", "SPOTIFY_REFRESH_TOKEN"}
+)
 
 
 def _ler_dotenv(caminho: Path | None) -> dict[str, str]:
@@ -163,6 +170,9 @@ class _Fontes:
             if not isinstance(bruto, str):
                 continue
             valor = bruto.strip()
+            if nome in _SEGREDOS_CIFRADOS and cofre.protegido(valor):
+                # Cifrado que nao abre (outro usuario/PC) = "nao definido": a janela pede de novo.
+                valor = cofre.revelar(valor).strip()
             if not valor:
                 continue
             if nome in _SEGREDOS and _is_placeholder(valor):
@@ -204,6 +214,49 @@ def _fontes(env_file: Path | None, env_usuario: Path | None) -> _Fontes:
     return _Fontes([("ambiente", dict(os.environ)), ("projeto", projeto), ("usuario", usuario)])
 
 
+# Padroes das palmas: iguais aos de jarvis.palmas_musica (um teste garante). Ficam escritos
+# aqui porque palmas_musica importa jarvis.tools, que importa este modulo (import circular).
+SPOTIFY_PADRAO = "Back in Black AC/DC"
+YOUTUBE_PADRAO = "https://www.youtube.com/watch?v=pAgnJDJN4VA"
+DURACAO_PADRAO = 20
+INICIO_PADRAO = 5
+
+
+def _palmas_spotify(salvo: object) -> str:
+    """Busca do Spotify das palmas salva na janela; invalida (ou nada salvo) = padrao."""
+    from jarvis.palmas_musica import busca_valida
+
+    return busca_valida(salvo) or SPOTIFY_PADRAO
+
+
+def _palmas_youtube(salvo: object) -> str:
+    """Link do YouTube das palmas: "" = sem YouTube; valido vira o link canonico; senao padrao."""
+    from jarvis.palmas_musica import id_youtube, url_youtube
+
+    if salvo is None:
+        return YOUTUBE_PADRAO
+    if isinstance(salvo, str) and not salvo.strip():
+        return ""
+    video = id_youtube(salvo.strip() if isinstance(salvo, str) else salvo)
+    return url_youtube(video) if video else YOUTUBE_PADRAO
+
+
+def _palmas_inicio(salvo: object) -> int:
+    """Segundo da musica onde comecar; invalido (ou nada salvo) = padrao."""
+    from jarvis.palmas_musica import inicio_valido
+
+    valor = inicio_valido(salvo)
+    return valor if valor is not None else INICIO_PADRAO
+
+
+def _palmas_duracao(salvo: object) -> int:
+    """Segundos de musica antes de abaixar; invalido (ou nada salvo) = padrao."""
+    from jarvis.palmas_musica import duracao_valida
+
+    valor = duracao_valida(salvo)
+    return valor if valor is not None else DURACAO_PADRAO
+
+
 @dataclass(frozen=True)
 class Settings:
     """Configuracoes imutaveis do Jarvis."""
@@ -220,6 +273,14 @@ class Settings:
     # Anti-eco forte: caixa de som perto do microfone (ele se ouvia). Surdo enquanto fala
     # (mesmo marcado "fone") e por mais tempo depois; comeco da fala menos sensivel.
     anti_eco: bool = False
+    # Palmas (modo Tony Stark): duas palmas = cumprimento + musica por ``palmas_duracao`` s
+    # (Spotify com a busca ``palmas_spotify``; sem Spotify, o link ``palmas_youtube``, "" =
+    # sem YouTube). Desligado por padrao. Veja jarvis.palmas e jarvis.palmas_musica.
+    palmas: bool = False
+    palmas_spotify: str = SPOTIFY_PADRAO
+    palmas_youtube: str = YOUTUBE_PADRAO
+    palmas_duracao: int = DURACAO_PADRAO
+    palmas_inicio: int = INICIO_PADRAO
     # Jeito de falar (veja jarvis.personalidades). Padrao: o mordomo.
     personalidade: str = "mordomo"
     user_name: str = ""  # opcional: "assistente pessoal do <nome>"; vazio = generico
@@ -320,6 +381,11 @@ class Settings:
             barulho = barulho_env.lower() in _YES
         else:
             barulho = prefs.get(preferencias.CHAVE_BARULHO) is True
+        palmas_env = fontes.valor("JARVIS_PALMAS")
+        if palmas_env:
+            palmas = palmas_env.lower() in _YES
+        else:
+            palmas = prefs.get(preferencias.CHAVE_PALMAS) is True
         fone_env = fontes.valor("JARVIS_FONE")
         if fone_env:
             fone = fone_env.lower() in _YES
@@ -336,6 +402,11 @@ class Settings:
             idioma=idioma,
             ambiente_barulhento=barulho,
             anti_eco=anti_eco,
+            palmas=palmas,
+            palmas_spotify=_palmas_spotify(prefs.get(preferencias.CHAVE_PALMAS_SPOTIFY)),
+            palmas_youtube=_palmas_youtube(prefs.get(preferencias.CHAVE_PALMAS_YOUTUBE)),
+            palmas_duracao=_palmas_duracao(prefs.get(preferencias.CHAVE_PALMAS_DURACAO)),
+            palmas_inicio=_palmas_inicio(prefs.get(preferencias.CHAVE_PALMAS_INICIO)),
             personalidade=personalidade,
             elevenlabs_api_key=fontes.valor("ELEVENLABS_API_KEY"),
             elevenlabs_voice_id=fontes.valor("ELEVENLABS_VOICE_ID"),

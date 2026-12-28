@@ -3,6 +3,7 @@ name: Testes
 on:
   push:
   pull_request:
+  workflow_dispatch:  # permite rodar os testes a mao (aba Actions ou gh workflow run)
 
 permissions:
   contents: read
@@ -16,9 +17,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      # Actions fixadas pelo SHA completo do commit (uma tag pode ser movida para outro codigo);
+      # o comentario diz a versao. Para atualizar: git ls-remote --tags https://github.com/actions/checkout
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          persist-credentials: false  # os testes nao precisam do token do GitHub no disco
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.12"
           cache: pip

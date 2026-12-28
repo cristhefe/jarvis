@@ -206,6 +206,14 @@ botão **Atualizar chave**. Qualquer outra falha vira uma linha "sistema" na con
   (`[A-Za-z0-9_.:-]`, até 256), para ninguém injetar outra variável pelo valor. Grava de forma
   atômica (temporário na mesma pasta + `os.replace`) e preserva as outras linhas e comentários.
   O `.env` do projeto **nunca** é alterado pela janela.
+- No Windows, `GEMINI_API_KEY`, `ELEVENLABS_API_KEY` e `SPOTIFY_REFRESH_TOKEN`
+  (`armazenamento.SEGREDOS_CIFRADOS`) são gravadas como `dpapi:<base64>` por `cofre.proteger()`
+  (DPAPI com entropia fixa, ida e volta conferida antes de gravar). A leitura abre em memória:
+  `config._Fontes` (qualquer fonte, inclusive o ambiente) e `armazenamento.ler_env_usuario()`
+  (Spotify). `dpapi:` que não abre vale como "não definido". Fora do Windows: texto puro.
+- `armazenamento.migrar_segredos()` roda na abertura (`__main__`): cifra o que ainda está em
+  texto puro no `.env` do usuário, com cópia `.env.bak-<data-hora>` antes, conferência de ida e
+  volta e releitura depois de gravar (se não conferir, volta o conteúdo original).
 - `armazenamento.ler_texto_env()` lê `.env` editado à mão no Windows em UTF-8 com BOM, UTF-16 ou
   ANSI (cp1252), para a chave não sumir por causa da codificação.
 - `preferencias.atualizar()` também é atômico e nunca apaga as outras chaves do JSON.
@@ -330,11 +338,13 @@ lógica de voz.
 | `jarvis/assistants/audio.py` | `AudioIO`: microfone 16 kHz e saída 24 kHz (PCM16 mono, blocos de 512). |
 | `jarvis/assistants/live_assistant.py` | `LiveAssistant`: sessão do Gemini Live, envio de áudio, fila de reprodução, chamadas de ferramenta em thread com tempo máximo, interrupção, transcrições e reconexão. Vigia o tempo de resposta: se o modelo não responder em `resposta_timeout_s` (12 s) depois da fala, toca o aviso de internet e reconecta. Conectar tem limite de 15 s; fechar microfone e alto-falante, de 1 s. Chave recusada levanta `ChaveInvalidaError` (reconectar não resolve). |
 | `jarvis/assistants/text_assistant.py` | `TextAssistant`: chat no terminal com as mesmas ferramentas e fallback de modelo. |
-| `jarvis/tools/__init__.py` | `ToolRegistry`: cria as classes, aplica o `safe_tool` e a **checagem de permissão na hora da chamada**, protege a pasta do projeto **e** a pasta do usuário (`%APPDATA%\Jarvis`), expõe `functions`, `names`, `get()`, `timeout_for()`. |
+| `jarvis/tools/__init__.py` | `ToolRegistry`: cria as classes, aplica o `safe_tool`, a **barreira de conteúdo externo** e a **checagem de permissão na hora da chamada**, protege a pasta do projeto **e** a pasta do usuário (`%APPDATA%\Jarvis`), expõe `functions`, `names`, `get()`, `timeout_for()`. |
+| `jarvis/tools/conteudo_externo.py` | Barreira contra *prompt injection* indireto: depois de `read_webpage`, `search_web_results`, `read_file` ou `look_at_screen` (e do botão do olho), recusa `open_website`, `web_search`, `read_webpage` e `search_web_results` até o senhor falar de novo (`nova_fala_do_senhor`, chamado pelo `LiveAssistant` na transcrição da fala e pelo `TextAssistant` a cada pergunta); lê só links que vieram exatamente de uma pesquisa. A recusa volta como frase em pt-BR. |
 | `jarvis/tools/security.py` | `PathGuard` (atalhos "área de trabalho", "documentos", "downloads"; pastas protegidas), processos protegidos, extensões executáveis, `normalize()`. |
 | `jarvis/tools/permissoes.py` | Modelo das permissões (`arquivos` em 4 níveis, `apps`, `internet`, `email`, `outros_drives`, `dia_a_dia`, `tela`), padrão tudo desligado, mapa ferramenta → exigência (ferramenta fora do mapa = bloqueada), mensagens e a lista "Sempre bloqueado" do painel. |
 | `jarvis/tools/office_tools.py` | `draft_email`: `mailto:` quando cabe, senão `.eml` com `X-Unsent: 1` em `Documentos\Jarvis\Rascunhos`. Nunca envia. |
-| `jarvis/tools/system_tools.py` | `current_time`. |
+| `jarvis/cofre.py` | DPAPI do Windows por `ctypes` (`proteger`/`revelar`, prefixo `dpapi:`, entropia fixa): cifra as chaves do `.env` do usuário; fora do Windows, texto puro. |
+| `jarvis/tools/system_tools.py` | `current_time` e `check_computer_health` (saúde do PC com `psutil`, só leitura: CPU, memória, disco, bateria, tempo ligado e nome dos 3 programas que mais pesam; alertas só em palavras). |
 | `jarvis/tools/app_tools.py` | `list_open_apps`, `open_app`, `close_app`. |
 | `jarvis/tools/web_tools.py` | `open_website`, `web_search`, `read_webpage`, `search_web_results`. |
 | `jarvis/tools/web_read.py` e `jarvis/tools/net_guard.py` | Leitura de páginas e PDFs da internet em texto (sem JavaScript nem cookies, com limites de tamanho e tempo) e a guarda de rede: só internet pública, conecta direto no IP já conferido (contra DNS rebinding) e confere cada redirecionamento. O texto volta marcado como conteúdo externo. Baseado no PR #1 de douglas13091982-bit. |
@@ -346,6 +356,8 @@ lógica de voz.
 | `jarvis/personalidades.py` | As 7 personalidades (jeito de falar) e o **nome** de cada uma (Jarvis, Pão de Queijo, Nordestino, Malandro, Gaúcho, Raiz, Caramelo). Fora do mordomo, um bloco de tom substitui o tom de mordomo na persona, troca o nome e o tratamento; as regras de segurança e de ferramentas não mudam. Só vale em pt-BR. |
 | `jarvis/spotify.py` | Spotify opcional: login OAuth com PKCE (sem client secret), servidor de retorno só em `127.0.0.1:8765/callback` com `state` aleatório, refresh token no `.env` do usuário, access token só na memória e renovado sozinho, chamadas da Web API com `truststore` e tempo limite curto. Toda falha vira `ErroSpotify` com uma frase pronta. |
 | `jarvis/tools/spotify_tools.py` | `spotify_play`, `spotify_control`, `spotify_now_playing` e `spotify_add_to_queue` (permissão "Lembretes, anotações e som"). Sem aparelho ativo, escolhe um (ou abre o app do Spotify no Windows). |
+| `jarvis/palmas.py` | Detector de **duas palmas** no PCM do microfone, sem IA e sem numpy: janelas de 10 ms, ruído de fundo adaptativo, subida brusca, duração mínima (corta cliques e teclas), queda rápida seguida de silêncio (corta "tá, tá"), intervalo de 0,12 a 0,8 s, sem terceira batida e recarga de 4 s. O tempo vem da contagem de amostras (determinista nos testes). |
+| `jarvis/palmas_musica.py` | Música das palmas: Spotify (toca a busca, espera, abaixa o volume em passos, pausa e devolve o volume original, inclusive ao fechar o Jarvis via `atexit`) ou YouTube (link validado e sempre remontado como `https://www.youtube.com/watch?v=<id>`). Nunca levanta. |
 | `jarvis/ui/visuais/rostos.js` | Os personagens das personalidades (bonequinhos em ilustração lisa que mexem a boca com a voz). Ocultos em "Trocar visual": o shell escolhe pela personalidade e mostra o nome do personagem no topo. |
 | `jarvis/rede.py` | `contexto_ssl()`: HTTPS com os certificados do sistema (`truststore`), para antivírus com verificação de HTTPS e redes de empresa não derrubarem a voz da ElevenLabs. |
 | Cauda do eco (`live_assistant._cauda_eco`) | Depois da fala, o microfone manda silêncio pela latência de saída da placa + 150 ms (800 ms no anti-eco forte). Com anti-eco forte ele fica surdo enquanto fala mesmo com fone marcado. |

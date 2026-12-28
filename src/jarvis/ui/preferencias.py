@@ -2,7 +2,8 @@
 
 Chaves: ``visual``, ``voz``, ``nome``, ``fone`` (bool), ``idioma`` (veja ``jarvis.idiomas``),
 ``ambiente_barulhento`` (bool), ``anti_eco`` (bool), ``personalidade``, ``cores_painel``,
-``configurado`` (bool),
+``configurado`` (bool), ``palmas`` (bool), ``palmas_spotify``, ``palmas_youtube``,
+``palmas_duracao`` (veja ``jarvis.palmas_musica``),
 ``elevenlabs_voz_nome``, ``fonte_voz`` e ``permissoes`` (veja ``jarvis.tools.permissoes``).
 As chaves de API ficam no ``.env`` da mesma pasta (veja ``jarvis.armazenamento``).
 
@@ -61,6 +62,12 @@ CHAVE_ELEVENLABS_VOZ_NOME = "elevenlabs_voz_nome"
 CHAVE_FONTE_VOZ = "fonte_voz"
 FONTES_VOZ: tuple[str, ...] = ("google", "elevenlabs")
 CHAVE_PERMISSOES = "permissoes"
+# Palmas (modo Tony Stark): duas palmas e ele cumprimenta com musica (veja jarvis.palmas).
+CHAVE_PALMAS = "palmas"
+CHAVE_PALMAS_SPOTIFY = "palmas_spotify"
+CHAVE_PALMAS_YOUTUBE = "palmas_youtube"
+CHAVE_PALMAS_DURACAO = "palmas_duracao"
+CHAVE_PALMAS_INICIO = "palmas_inicio"
 NOME_MAX = 40
 
 

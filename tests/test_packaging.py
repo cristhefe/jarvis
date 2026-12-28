@@ -378,3 +378,154 @@ def test_cliente_de_tts_usa_a_api_v1beta(gerador: ModuleType) -> None:
     import inspect
 
     assert 'api_version="v1beta"' in inspect.getsource(gerador._criar_cliente)
+
+
+# ------------------------------------------------- cadeia de build (hashes e Actions por SHA)
+REQUISITOS_BUILD = PACKAGING / "requirements-build.txt"
+WORKFLOW = RAIZ / ".github" / "workflows" / "testes.yml"
+_REQUISITO = re.compile(
+    r"(?P<nome>[A-Za-z0-9][A-Za-z0-9_.\-]*)==(?P<versao>[0-9][A-Za-z0-9_.!+\-]*)"
+)
+_HASH = re.compile(r"--hash=sha256:[0-9a-f]{64}")
+_USES = re.compile(r"^\s*-?\s*uses:\s*(?P<alvo>\S+)(?P<resto>.*)$")
+
+
+def _nome_canonico(nome: str) -> str:
+    return re.sub(r"[-_.]+", "-", nome).lower()
+
+
+def _requisitos(texto: str) -> list[tuple[str, list[str]]]:
+    """Junta as linhas continuadas (\\) e devolve [(requisito, [opcoes])] sem comentarios."""
+    logicas: list[str] = []
+    atual = ""
+    for linha in texto.splitlines():
+        linha = linha.split(" #", 1)[0].rstrip() if not linha.lstrip().startswith("#") else ""
+        if linha.endswith("\\"):
+            atual += linha[:-1] + " "
+            continue
+        atual += linha
+        if atual.strip():
+            logicas.append(atual.strip())
+        atual = ""
+    if atual.strip():
+        logicas.append(atual.strip())
+    saida = []
+    for logica in logicas:
+        partes = logica.split()
+        saida.append((partes[0], partes[1:]))
+    return saida
+
+
+def _problemas_dos_requisitos(texto: str) -> list[str]:
+    """Lista o que impede o 'pip install --require-hashes' de garantir o build."""
+    problemas: list[str] = []
+    vistos: set[str] = set()
+    itens = _requisitos(texto)
+    if not itens:
+        return ["arquivo sem requisitos"]
+    for requisito, opcoes in itens:
+        achado = _REQUISITO.fullmatch(requisito)
+        if not achado:
+            problemas.append(f"sem versao fixa (==) ou linha estranha: {requisito}")
+            continue
+        nome = _nome_canonico(achado["nome"])
+        if nome in vistos:
+            problemas.append(f"repetido: {nome}")
+        vistos.add(nome)
+        if not opcoes:
+            problemas.append(f"sem --hash=sha256: {requisito}")
+        problemas += [
+            f"opcao nao permitida em {requisito}: {o}" for o in opcoes if not _HASH.fullmatch(o)
+        ]
+        if len(set(opcoes)) != len(opcoes):
+            problemas.append(f"hash repetido em {requisito}")
+    return problemas
+
+
+def test_requisitos_do_build_tem_versao_fixa_e_hash_sha256() -> None:
+    texto = _ler(REQUISITOS_BUILD)
+    assert _problemas_dos_requisitos(texto) == []
+    # Nenhuma linha solta fora do formato (ex.: -e, --index-url, URL, nome sem ==).
+    for linha in texto.splitlines():
+        s = linha.strip()
+        if s and not s.startswith("#"):
+            assert _HASH.match(s) or _REQUISITO.match(s), linha
+
+
+def test_requisitos_do_build_cobrem_o_pyproject_e_o_build() -> None:
+    import tomllib
+
+    nomes = {
+        _nome_canonico(_REQUISITO.match(r)["nome"]) for r, _ in _requisitos(_ler(REQUISITOS_BUILD))
+    }
+    projeto = tomllib.loads(_ler(RAIZ / "pyproject.toml"))["project"]
+    for dep in projeto["dependencies"]:
+        nome = re.match(r"[A-Za-z0-9][A-Za-z0-9_.\-]*", dep)
+        assert nome and _nome_canonico(nome.group(0)) in nomes, dep
+    for dep in ("pyinstaller", "pyinstaller-hooks-contrib", "pip", "setuptools", "psutil"):
+        assert dep in nomes, dep
+
+
+def test_requisitos_do_build_explicam_como_regenerar() -> None:
+    cabecalho = _ler(REQUISITOS_BUILD).split("\n\n", 1)[0]
+    assert "--require-hashes" in cabecalho and "--generate-hashes" in cabecalho
+    assert "3.12" in cabecalho and "Windows" in cabecalho
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "requests==2.0\n",  # sem hash
+        "requests>=2.0 \\\n    --hash=sha256:" + "a" * 64 + "\n",  # sem versao fixa
+        "requests==2.0 \\\n    --hash=sha256:" + "a" * 63 + "\n",  # hash curto
+        "requests==2.0 \\\n    --hash=md5:" + "a" * 32 + "\n",  # outro algoritmo
+        "requests==2.0 --index-url https://exemplo.invalid \\\n    --hash=sha256:"
+        + "a" * 64
+        + "\n",
+        "-e .\n",
+        "",
+    ],
+)
+def test_conferencia_dos_requisitos_pega_formato_errado(texto: str) -> None:
+    assert _problemas_dos_requisitos(texto)
+
+
+def test_build_instala_com_require_hashes_e_explica_a_falha() -> None:
+    texto = _ler(BUILD)
+    linhas = [ln for ln in texto.splitlines() if "pip install" in ln and "$Requisitos" in ln]
+    assert linhas and all("--require-hashes" in ln for ln in linhas)
+    assert "THESE PACKAGES DO NOT MATCH THE HASHES" in texto
+    assert "--no-build-isolation" in texto  # o Jarvis usa o setuptools ja conferido
+
+
+def _usos_do_workflow(texto: str) -> list[tuple[str, str]]:
+    return [(m["alvo"], m["resto"]) for ln in texto.splitlines() if (m := _USES.match(ln))]
+
+
+def test_workflow_fixa_actions_por_sha_completo() -> None:
+    usos = _usos_do_workflow(_ler(WORKFLOW))
+    assert usos
+    for alvo, resto in usos:
+        assert re.fullmatch(r"[\w.\-]+/[\w.\-/]+@[0-9a-f]{40}", alvo), alvo
+        assert re.search(r"#\s*v\d+(\.\d+)*", resto), f"falta o comentario com a versao: {alvo}"
+
+
+@pytest.mark.parametrize(
+    "linha",
+    [
+        "      - uses: actions/checkout@v4",
+        "      - uses: actions/checkout@main",
+        "      - uses: actions/checkout@11d5960",
+        "      - uses: actions/checkout@" + "A" * 40,
+    ],
+)
+def test_conferencia_do_workflow_pega_tag_ou_sha_curto(linha: str) -> None:
+    ((alvo, _),) = _usos_do_workflow(linha)
+    assert not re.fullmatch(r"[\w.\-]+/[\w.\-/]+@[0-9a-f]{40}", alvo)
+
+
+def test_workflow_manual_e_so_leitura() -> None:
+    texto = _ler(WORKFLOW)
+    assert re.search(r"^  workflow_dispatch:", texto, re.M)
+    assert re.search(r"^permissions:\n  contents: read\s*$", texto, re.M)
+    assert "persist-credentials: false" in texto

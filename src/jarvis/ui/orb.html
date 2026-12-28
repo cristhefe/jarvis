@@ -371,6 +371,14 @@
   }
   #aviso-tela[hidden] { display: none; }
   #aviso-tela svg { width: 14px; height: 14px; flex: none; }
+  /* badge discreto das palmas (modo Tony Stark): aparece ~1,5 s quando ouve duas palmas */
+  #badge-palmas {
+    display: flex; align-items: center; justify-content: center; padding: 3px 10px;
+    border: 1px solid var(--destaque); border-radius: 999px; background: var(--vidro-forte);
+    font-size: 15px; line-height: 1; animation: palmas-pulso 0.5s ease-out;
+  }
+  #badge-palmas[hidden] { display: none; }
+  @keyframes palmas-pulso { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   /* durante o assistente da primeira vez: so a marca no topo e nada de HUD */
   body.configurando #topo > :not(#marca) { display: none; }
   body.configurando .camada { visibility: hidden; }
@@ -685,6 +693,7 @@
     </svg>
     <span>olhando a tela…</span>
   </span>
+  <span id="badge-palmas" role="status" aria-label="Ouvi duas palmas" title="Ouvi duas palmas" hidden>👏</span>
   <button id="btn-tela" type="button" aria-label="Olhar a minha tela (só quando você clica)" title="Olhar a minha tela">
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
       <path d="M1.2 8S3.7 3.2 8 3.2 14.8 8 14.8 8 12.3 12.8 8 12.8 1.2 8 1.2 8Z"></path>
@@ -968,6 +977,11 @@
           <legend>Voz do Google <span class="fraco">— clique em Ouvir para escutar</span></legend>
           <div id="cfg-vozes" class="cartoes-voz"></div>
         </fieldset>
+        <div id="cfg-inicio-bloco" hidden>
+          <h2>Ao ligar o computador</h2>
+          <label class="check"><input id="cfg-inicio" type="checkbox"> Abrir o Jarvis junto com o Windows</label>
+          <p class="fraco pequeno">Quando você entrar no Windows, eu já abro sozinho. Vale na hora, só para o seu usuário. Para parar, é só desmarcar e salvar.</p>
+        </div>
         <h2>Som</h2>
         <label class="check"><input id="cfg-fone" type="checkbox"> Estou usando fone de ouvido</label>
         <p class="fraco pequeno">Sem fone, eu evito me ouvir pela caixa de som (fico surdo enquanto falo).</p>
@@ -981,6 +995,27 @@
         </div>
         <div id="cfg-medidor" class="medidor" role="meter" aria-label="Volume do microfone" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i><b></b></div>
         <p id="cfg-som-res" class="resultado" role="status" aria-live="polite"></p>
+        <h2>Palmas (modo Tony Stark)</h2>
+        <label class="check"><input id="cfg-palmas" type="checkbox"> Duas palmas e eu te cumprimento com música</label>
+        <p class="fraco pequeno">Eu toco a música por alguns segundos e depois abaixo o volume até sumir. Com o Spotify conectado, toco por lá; sem ele, abro o YouTube numa janelinha.</p>
+        <div class="campo">
+          <label for="cfg-palmas-spotify">Música no Spotify</label>
+          <input id="cfg-palmas-spotify" type="text" maxlength="120" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="campo">
+          <label for="cfg-palmas-youtube">Link do YouTube <span class="fraco">(se não tiver Spotify)</span></label>
+          <input id="cfg-palmas-youtube" type="text" maxlength="200" autocomplete="off" spellcheck="false" autocapitalize="off">
+          <p class="fraco pequeno">Deixe vazio para não usar o YouTube.</p>
+        </div>
+        <div class="campo">
+          <label for="cfg-palmas-inicio">Começar a música aos (segundos)</label>
+          <input id="cfg-palmas-inicio" type="number" min="0" max="300" step="1" inputmode="numeric">
+        </div>
+        <div class="campo">
+          <label for="cfg-palmas-duracao">Segundos de música antes de abaixar</label>
+          <input id="cfg-palmas-duracao" type="number" min="5" max="60" step="1" inputmode="numeric">
+        </div>
+        <p class="fraco pequeno">Para testar, ligue, salve e bata duas palmas: aparece 👏 no topo.</p>
         <h2>Visual</h2>
         <div class="linha-visual">
           <span id="cfg-visual-nome" class="valor">—</span>
@@ -2420,6 +2455,14 @@
         : IDIOMAS_PADRAO,
       ambiente_barulhento: b.ambiente_barulhento === true,
       anti_eco: b.anti_eco === true,
+      // palmas: os valores (inclusive o link do YouTube) vem do Python; a pagina nao tem URL
+      palmas: b.palmas === true,
+      iniciar_com_windows: b.iniciar_com_windows === true,
+      iniciar_com_windows_disponivel: b.iniciar_com_windows_disponivel === true,
+      palmas_spotify: typeof b.palmas_spotify === "string" ? b.palmas_spotify : "",
+      palmas_youtube: typeof b.palmas_youtube === "string" ? b.palmas_youtube : "",
+      palmas_duracao: Number.isInteger(b.palmas_duracao) ? b.palmas_duracao : 20,
+      palmas_inicio: Number.isInteger(b.palmas_inicio) ? b.palmas_inicio : 5,
       personalidade: typeof b.personalidade === "string" ? b.personalidade : "mordomo",
       personalidades: Array.isArray(b.personalidades) && b.personalidades.length
         ? b.personalidades.filter((p) => p && typeof p.id === "string" && typeof p.rotulo === "string")
@@ -2929,7 +2972,8 @@
     status: $("config-status"), salvar: $("config-salvar"), fechar: $("config-fechar"), x: $("config-x"),
     nome: $("cfg-nome"), vozes: $("cfg-vozes"), fone: $("cfg-fone"),
     idioma: $("cfg-idioma"), barulho: $("cfg-barulho"), personalidade: $("cfg-personalidade"),
-    eco: $("cfg-eco"), notaEleven: $("cfg-nota-eleven"), cores: $("cfg-cores"),
+    eco: $("cfg-eco"), inicio: $("cfg-inicio"), inicioBloco: $("cfg-inicio-bloco"), palmas: $("cfg-palmas"), palmasSpotify: $("cfg-palmas-spotify"),
+    palmasYoutube: $("cfg-palmas-youtube"), palmasDuracao: $("cfg-palmas-duracao"), palmasInicio: $("cfg-palmas-inicio"), notaEleven: $("cfg-nota-eleven"), cores: $("cfg-cores"),
     spEstado: $("cfg-sp-estado"), spId: $("cfg-sp-id"), spRetorno: $("cfg-sp-retorno"),
     spConectar: $("cfg-sp-conectar"), spDesconectar: $("cfg-sp-desconectar"), spRes: $("cfg-sp-res"),
     visualNome: $("cfg-visual-nome"), escolherVisual: $("cfg-escolher-visual"),
@@ -3012,6 +3056,13 @@
     cx.fone.checked = e.fone;
     cx.barulho.checked = e.ambiente_barulhento;
     cx.eco.checked = e.anti_eco;
+    cx.palmas.checked = e.palmas;
+    cx.inicioBloco.hidden = !e.iniciar_com_windows_disponivel;
+    cx.inicio.checked = e.iniciar_com_windows;
+    cx.palmasSpotify.value = e.palmas_spotify;
+    cx.palmasYoutube.value = e.palmas_youtube;
+    cx.palmasDuracao.value = String(e.palmas_duracao);
+    cx.palmasInicio.value = String(e.palmas_inicio);
     cx.idioma.replaceChildren(...e.idiomas.map((i) => {
       const op = document.createElement("option");
       op.value = i.id;
@@ -3076,7 +3127,7 @@
     painel.sujo = true;
     painel.avisouSujo = false;
   }
-  for (const no of [cx.nome, cx.fone, cx.idioma, cx.personalidade, cx.cores, cx.barulho, cx.eco, cx.chave, cx.elChave, cx.elVozId]) {
+  for (const no of [cx.nome, cx.fone, cx.idioma, cx.personalidade, cx.cores, cx.barulho, cx.eco, cx.inicio, cx.palmas, cx.palmasSpotify, cx.palmasYoutube, cx.palmasDuracao, cx.palmasInicio, cx.chave, cx.elChave, cx.elVozId]) {
     no.addEventListener("input", marcarSujo);
     no.addEventListener("change", marcarSujo);
   }
@@ -3370,6 +3421,15 @@
       mudouPermissoes = true;
     }
 
+    // 2b. abrir junto com o Windows (vale na hora, sem reconectar o assistente)
+    let mudouInicio = false;
+    if (cfgEstado.iniciar_com_windows_disponivel && cx.inicio.checked !== cfgEstado.iniciar_com_windows) {
+      r = await api("definir_inicio_windows", cx.inicio.checked);
+      if (!deuCerto(r)) { falhar("geral", mensagemDe(r, "Não consegui mudar a abertura junto com o Windows.")); return; }
+      cfgEstado.iniciar_com_windows = r && typeof r.iniciar_com_windows === "boolean" ? r.iniciar_com_windows : cx.inicio.checked;
+      mudouInicio = true;
+    }
+
     // 3. preferencias (nome, voz do Google, fone, idioma, ambiente barulhento)
     const prefs = {
       nome: limparNome(cx.nome.value), voz: painel.voz, fone: cx.fone.checked,
@@ -3377,13 +3437,21 @@
       personalidade: cx.personalidade.value || cfgEstado.personalidade,
       anti_eco: cx.eco.checked,
       cores_painel: cx.cores.value || cfgEstado.cores_painel,
+      palmas: cx.palmas.checked,
+      palmas_spotify: cx.palmasSpotify.value.trim().replace(/\s+/g, " "),
+      palmas_youtube: cx.palmasYoutube.value.trim(),
+      // vazio ou com virgula vira null/fracao: o Python recusa com a mensagem certa
+      palmas_duracao: cx.palmasDuracao.value.trim() === "" ? null : Number(cx.palmasDuracao.value),
+      palmas_inicio: cx.palmasInicio.value.trim() === "" ? null : Number(cx.palmasInicio.value),
     };
     const novaFonte = eleven.salvar ? cfgEstado.fonte_voz : (painel.fonte || cfgEstado.fonte_voz);
     if (novaFonte !== cfgEstado.fonte_voz) prefs.fonte_voz = novaFonte;
     if (prefs.nome !== cfgEstado.nome || prefs.voz !== cfgEstado.voz || prefs.fone !== cfgEstado.fone
       || prefs.idioma !== cfgEstado.idioma || prefs.ambiente_barulhento !== cfgEstado.ambiente_barulhento
       || prefs.personalidade !== cfgEstado.personalidade || prefs.anti_eco !== cfgEstado.anti_eco
-      || prefs.cores_painel !== cfgEstado.cores_painel || "fonte_voz" in prefs) {
+      || prefs.cores_painel !== cfgEstado.cores_painel || prefs.palmas !== cfgEstado.palmas
+      || prefs.palmas_spotify !== cfgEstado.palmas_spotify || prefs.palmas_youtube !== cfgEstado.palmas_youtube
+      || prefs.palmas_duracao !== cfgEstado.palmas_duracao || prefs.palmas_inicio !== cfgEstado.palmas_inicio || "fonte_voz" in prefs) {
       r = await api("salvar_preferencias", prefs);
       if (!deuCerto(r)) { falhar("geral", mensagemDe(r, "Não consegui salvar as preferências.")); return; }
       avisoExtra = [avisoExtra, mensagemDe(r, "")].filter(Boolean).join(" ");
@@ -3413,7 +3481,10 @@
       painel.sujo = false;
       painel.avisouSujo = false;
       if (mudouPermissoes) mostrarResultado(cx.status, "ok", "Permissões salvas. Já valem agora.");
-      else mostrarResultado(cx.status, "neutro", "Nada mudou.");
+      else if (mudouInicio) {
+        mostrarResultado(cx.status, "ok", cfgEstado.iniciar_com_windows
+          ? "Pronto: vou abrir junto com o Windows." : "Pronto: não abro mais junto com o Windows.");
+      } else mostrarResultado(cx.status, "neutro", "Nada mudou.");
       return;
     }
     aplicarInfoLocal();
@@ -3540,6 +3611,15 @@
       avisoTela.hidden = true;
       document.body.classList.remove("olhando-tela");
     }, falta);
+  }
+  // Badge das palmas: aparece ao ouvir duas palmas e some sozinho (palmas seguidas renovam).
+  const badgePalmas = $("badge-palmas");
+  const BADGE_PALMAS_MS = 1500;
+  let timerBadgePalmas = 0;
+  function mostrarBadgePalmas() {
+    clearTimeout(timerBadgePalmas);
+    badgePalmas.hidden = false;
+    timerBadgePalmas = setTimeout(() => { badgePalmas.hidden = true; }, BADGE_PALMAS_MS);
   }
   btnTela.addEventListener("click", () => {
     if (btnTela.getAttribute("aria-busy") === "true") return; // um pedido por vez
@@ -3678,6 +3758,10 @@
         assist.ouviu = true;
         mostrarResultado(ax.micRes, "ok", "Estou ouvindo você.");
       }
+    },
+    // Duas palmas (modo Tony Stark): badge 👏 no topo por ~1,5 s.
+    palmas() {
+      mostrarBadgePalmas();
     },
     // Aviso "olhando a tela…" (o Python manda true ao comecar a captura e false ao terminar).
     olhandoTela(ativo) {

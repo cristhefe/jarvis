@@ -3,12 +3,15 @@
 Acao nova = metodo na classe de ferramentas + nome na tupla ``TOOL_NAMES`` dela + uma linha
 no mapa ``EXIGENCIAS`` de ``tools/permissoes.py`` (sem isso ela fica sempre bloqueada).
 Cada acao passa por ``safe_tool``: erro vira uma frase simples, nunca trava o Jarvis.
-Antes de rodar, cada acao confere as permissoes ATUAIS (lidas na hora da chamada).
+Antes de rodar, cada acao confere as permissoes ATUAIS (lidas na hora da chamada) e a
+barreira de conteudo externo (``tools/conteudo_externo.py``): depois de ler site, pesquisa,
+arquivo ou tela, nenhuma acao de rede roda ate o senhor falar de novo.
 """
 
 from __future__ import annotations
 
 import functools
+import inspect
 import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -17,8 +20,9 @@ from typing import Any
 from jarvis.config import Settings
 from jarvis.errors import safe_tool
 from jarvis.logging_setup import registrar_segredos
-from jarvis.tools import permissoes
+from jarvis.tools import conteudo_externo, permissoes
 from jarvis.tools.app_tools import AppTools
+from jarvis.tools.conteudo_externo import MSG_CONTAMINADO, GuardaConteudoExterno
 from jarvis.tools.file_tools import FileTools
 from jarvis.tools.lembrete_tools import LembreteTools
 from jarvis.tools.media_tools import MediaTools
@@ -91,6 +95,40 @@ def _com_permissao(
     return checar
 
 
+def _com_guarda(
+    nome: str, func: Callable[..., str], guarda: GuardaConteudoExterno
+) -> Callable[..., str]:
+    """Embrulha a ferramenta com a barreira de conteudo externo (``conteudo_externo.py``).
+
+    Antes: recusa acoes de rede se a conversa leu conteudo de fora desde a ultima fala do
+    senhor (devolve a frase de recusa, nunca levanta). Depois: marca a conversa quando a
+    ferramenta trouxe conteudo de fora. Mantem nome, docstring e assinatura.
+    """
+    assinatura = inspect.signature(func)
+
+    @functools.wraps(func)
+    def conferir(*args: Any, **kwargs: Any) -> str:
+        try:
+            argumentos = dict(assinatura.bind_partial(*args, **kwargs).arguments)
+        except TypeError:
+            argumentos = dict(kwargs)
+        try:
+            recusa = guarda.bloqueio(nome, argumentos)
+        except Exception:  # noqa: BLE001 - barreira com defeito: na duvida, nao sai para a rede
+            logger.warning("barreira de conteudo externo falhou em %s", nome, exc_info=True)
+            recusa = MSG_CONTAMINADO if nome in conteudo_externo.SAIDAS_DE_REDE else None
+        if recusa is not None:
+            return recusa
+        resultado = func(*args, **kwargs)
+        try:
+            guarda.registrar_resultado(nome, resultado)
+        except Exception:  # noqa: BLE001 - marcar nunca derruba a acao
+            logger.warning("barreira: nao consegui marcar %s", nome, exc_info=True)
+        return resultado
+
+    return conferir
+
+
 class ToolRegistry:
     """Monta as ferramentas, embrulha cada uma com ``safe_tool`` e entrega a lista fechada."""
 
@@ -110,6 +148,7 @@ class ToolRegistry:
         """
         self._settings = settings
         self._permissoes_atuais = permissoes_atuais or _permissoes_salvas
+        self._guarda_externo = GuardaConteudoExterno()
         # O log apaga o valor exato das chaves em uso, qualquer que seja o formato delas.
         registrar_segredos(settings.api_key, settings.elevenlabs_api_key)
         # A pasta de dados do usuario guarda as chaves (.env): nenhuma acao mexe nela.
@@ -126,7 +165,7 @@ class ToolRegistry:
             self._guard, confirm=confirm, confirm_timeout_s=confirm_timeout_for(settings)
         )
         providers: tuple[Any, ...] = (
-            SystemTools(),
+            SystemTools(ver_programas=self._pode_ver_programas),
             self._apps,
             WebTools(),
             files,
@@ -143,9 +182,32 @@ class ToolRegistry:
                 if name in self._tools:
                     raise ValueError(f"ferramenta duplicada: {name}")
                 self._tools[name] = _com_permissao(
-                    name, safe_tool(getattr(provider, name)), self._permissoes_atuais
+                    name,
+                    _com_guarda(name, safe_tool(getattr(provider, name)), self._guarda_externo),
+                    self._permissoes_atuais,
                 )
         logger.info("ferramentas registradas: %s", ", ".join(self._tools))
+
+    def _pode_ver_programas(self) -> bool:
+        """True se "ver os programas abertos" esta liberado agora (erro = nao)."""
+        try:
+            return permissoes.permitido("list_open_apps", self._permissoes_atuais())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def nova_fala_do_senhor(self) -> None:
+        """O senhor falou ou digitou de novo: libera as acoes de rede (veja conteudo_externo)."""
+        try:
+            self._guarda_externo.nova_fala()
+        except Exception:  # noqa: BLE001 - a barreira nunca derruba a conversa
+            logger.debug("barreira: falha ao registrar fala nova", exc_info=True)
+
+    def marcar_conteudo_externo(self, nome: str, resultado: str = "") -> None:
+        """Conteudo de fora entrou na conversa sem passar por uma ferramenta (botao do olho)."""
+        try:
+            self._guarda_externo.registrar_resultado(nome, resultado)
+        except Exception:  # noqa: BLE001 - a barreira nunca derruba a conversa
+            logger.debug("barreira: falha ao marcar conteudo externo", exc_info=True)
 
     def _outros_drives(self) -> bool:
         return permissoes.outros_drives(_ler_permissoes(self._permissoes_atuais))

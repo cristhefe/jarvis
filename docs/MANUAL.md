@@ -3,6 +3,9 @@
 Tudo o que o Jarvis faz, como configurar e como pedir, com as telas de verdade. Serve para quem
 nunca programou.
 
+> **Novo na 1.0.3:** [palmas, modo Tony Stark](#12-palmas-modo-tony-stark): duas palmas e ele
+> te cumprimenta com música.
+>
 > **Novo na 1.0.2:** personalidades com sotaque, a **Oxente IA**, personagens animados, cores do
 > painel, anti-eco e **Spotify por voz**. Veja o [manual ilustrado da 1.0.2](MANUAL-1.0.2.md).
 
@@ -19,8 +22,9 @@ nunca programou.
 9. [Vozes](#9-vozes)
 10. [Visuais](#10-visuais)
 11. [Spotify](#11-spotify)
-12. [Segurança e privacidade](#12-segurança-e-privacidade)
-13. [Problemas comuns](#13-problemas-comuns)
+12. [Palmas (modo Tony Stark)](#12-palmas-modo-tony-stark)
+13. [Segurança e privacidade](#13-segurança-e-privacidade)
+14. [Problemas comuns](#14-problemas-comuns)
 
 ---
 
@@ -87,6 +91,7 @@ Fale normalmente, como falaria com uma pessoa. Cada grupo precisa da permissão 
 | O que | Exemplos | Permissão |
 |---|---|---|
 | **Hora e data** | "Que horas são?" / "Que dia é hoje?" | sempre liberado |
+| **Como está o PC** | "Como está meu PC?" / "Por que o computador está lento?" / "Quanto de bateria eu tenho?" / "Tem espaço no disco?" | sempre liberado (só lê) |
 | **Programas** | "Abre a calculadora." / "Quais programas estão abertos?" / "Fecha o bloco de notas." | Abrir e fechar programas |
 | **Internet** | "Abre o youtube.com." / "Pesquisa receita de bolo de cenoura." / "Resume essa notícia: g1.globo.com/..." / "Pesquisa e me conta o que é o Pix Automático." | Abrir sites e pesquisar |
 | **Arquivos: ver e ler** | "O que tem na pasta Downloads?" / "Procura o arquivo orçamento nos documentos." / "Lê esse PDF para mim." | Arquivos: Só ler |
@@ -104,7 +109,8 @@ permissões".
 
 ## 6. Permissões: o que ele pode fazer
 
-Engrenagem > **Permissões**. **Tudo começa desligado.** A mudança vale na hora.
+Engrenagem > **Permissões**. **Tudo começa desligado.** A mudança vale na hora. Só duas coisas
+ficam sempre liberadas, porque apenas leem o próprio computador: a hora e o "Como está meu PC?".
 
 ![Aba Permissões](img/manual/13_cfg_permissoes.png)
 
@@ -138,6 +144,8 @@ reconecta com as escolhas novas, sem fechar a janela.
 - **Em que idioma conversamos?** Português (Brasil), Português (Portugal), Espanhol ou Inglês.
   Ele fica preso no idioma escolhido.
 - **Qual é o meu jeito de falar?** A personalidade (seção 8).
+- **Ao ligar o computador:** **Abrir o Jarvis junto com o Windows**. Quando você entrar no
+  Windows, ele já abre sozinho. Vale na hora; para parar, desmarque e salve.
 - **Cores do painel:** Automática, Petróleo, Nuvem, Aurora, Aura, Brasil, Pôr do sol, Rubi ou
   Grafite. Muda na hora; fica ao salvar.
 - **Qual voz eu uso?** Voz do Google (grátis) ou a sua do ElevenLabs.
@@ -245,7 +253,33 @@ de rock", "o que está tocando?", "pula a música", "põe essa na fila", "liga o
 Sem conectar, ele continua pausando e pulando a música pelas teclas de mídia. Guia completo:
 [SPOTIFY.md](SPOTIFY.md).
 
-## 12. Segurança e privacidade
+## 12. Palmas (modo Tony Stark)
+
+Bata **duas palmas** e o Jarvis te cumprimenta ("Olá, senhor. Em que posso ajudar hoje?", no
+jeito da personalidade ligada) com uma música tocando no fundo. Depois de alguns segundos a
+música vai abaixando até sumir, e ele continua te ouvindo para o seu pedido.
+
+**Como ligar:** engrenagem > **Geral** > **Palmas (modo Tony Stark)**:
+
+| Campo | O que é |
+|---|---|
+| **Duas palmas e eu te cumprimento com música** | Liga o recurso (vem desligado). |
+| **Música no Spotify** | O que ele busca e toca no Spotify (padrão: "Back in Black AC/DC"). Precisa do Spotify conectado. |
+| **Link do YouTube** | Para quem não tem Spotify: o link de um vídeo do YouTube. Ele abre numa janelinha no canto da tela, que abaixa o volume e fecha sozinha. Deixe vazio para não usar. |
+| **Começar a música aos (segundos)** | De 0 a 300 (padrão 5). Pula a introdução para já entrar na guitarra; ajuste para a sua música. Vale para o Spotify e para o YouTube. |
+| **Segundos de música antes de abaixar** | De 5 a 60 (padrão 20). Depois disso, o volume desce até sumir em uns 5 segundos. |
+
+Clique em **Salvar e aplicar** e teste: bata duas palmas **secas**, com uns meio segundo entre
+elas. Aparece 👏 no topo e ele responde logo depois da segunda palma.
+
+**Para não disparar à toa:** ele ignora fala, música, digitação, uma pancada isolada, uma palma
+só e três palmas. Também não escuta palmas enquanto está falando, com o microfone no mudo ou
+enquanto a música das palmas ainda toca. Com o Spotify, o volume volta ao que era no fim.
+
+> A música não vem dentro do Jarvis (ela tem direitos autorais): toca pelo seu Spotify ou pelo
+> YouTube.
+
+## 13. Segurança e privacidade
 
 - **Lista fechada de ações:** a IA só usa as ferramentas do Jarvis. Nunca roda comandos livres.
 - **Permissões começam desligadas** e valem na hora da ação.
@@ -253,8 +287,12 @@ Sem conectar, ele continua pausando e pulando a música pelas teclas de mídia. 
   clicar, vale "Não".
 - **Nunca sobrescreve** arquivos. Pastas do sistema e a pasta do Jarvis ficam protegidas.
 - **E-mail nunca é enviado** por ele.
-- **As chaves ficam no seu computador** (`%APPDATA%\Jarvis\.env`), nunca aparecem no log, e a
-  tela mostra só o final delas.
+- **As chaves ficam no seu computador** (`%APPDATA%\Jarvis\.env`), cifradas com a proteção da
+  sua conta do Windows, nunca aparecem no log, e a tela mostra só o final delas. Na primeira
+  vez que a 1.0.3 abre, ela cifra as chaves antigas e deixa uma cópia `.env.bak-<data-hora>` na
+  mesma pasta; depois de conferir que tudo funciona, apague essa cópia.
+- **Texto de fora não manda nele:** depois de ler um site, um arquivo ou a tela, ele só abre
+  sites ou pesquisa de novo quando você pedir de novo com a sua voz.
 - **Spotify:** login seguro (PKCE), retorno só no próprio computador, e ele só controla o
   player.
 - **Privacidade:** o que ele lê (arquivo, site, sua tela) vai para o Google, para a IA entender.
@@ -262,7 +300,7 @@ Sem conectar, ele continua pausando e pulando a música pelas teclas de mídia. 
 
 Detalhes: [SEGURANCA.md](SEGURANCA.md).
 
-## 13. Problemas comuns
+## 14. Problemas comuns
 
 | O que acontece | O que fazer |
 |---|---|
@@ -274,6 +312,7 @@ Detalhes: [SEGURANCA.md](SEGURANCA.md).
 | Ele não me ouve | Confira o microfone padrão do Windows e a permissão de microfone. Use **Testar microfone**. |
 | Voz robótica ou com som de telefone | Clique em **Testar som**. Com fone Bluetooth, use o microfone do computador. |
 | Algo com o Spotify | Veja a tabela em [SPOTIFY.md](SPOTIFY.md#problemas-comuns). |
+| Bato duas palmas e nada acontece | Confira se **Palmas** está ligado e salvo. Palmas secas e fortes, meio segundo entre elas. Se o microfone do Windows tiver supressão de ruído ("Voice Clarity"), desligue: ela pode apagar as palmas. |
 | Qualquer outro problema | Engrenagem > **Sobre** > Logs > **Abrir pasta**: o erro completo fica registrado lá. |
 
 Lista completa: [README > Problemas comuns](../README.md#problemas-comuns).

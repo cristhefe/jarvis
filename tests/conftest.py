@@ -51,8 +51,18 @@ def _pasta_do_usuario_isolada(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         "JARVIS_NOME_USUARIO",
         "JARVIS_FONE",
         "JARVIS_VISUAL",
+        "JARVIS_IDIOMA",
+        "JARVIS_AMBIENTE_BARULHENTO",
+        "JARVIS_PERSONALIDADE",
+        "JARVIS_ANTI_ECO",
+        "JARVIS_PALMAS",
     ):
         monkeypatch.delenv(nome, raising=False)
+    # Cofre das chaves (DPAPI): os testes conferem o .env em texto puro em qualquer sistema;
+    # a cifra tem os seus testes (test_cofre.py, com um DPAPI falso).
+    from jarvis import cofre
+
+    monkeypatch.setattr(cofre, "IS_WINDOWS", False)
 
 
 @pytest.fixture

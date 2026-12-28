@@ -6,6 +6,58 @@ O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e 
 [Versionamento Semântico](https://semver.org/lang/pt-BR/). O dia a dia do desenvolvimento está
 em [docs/DIARIO.md](docs/DIARIO.md).
 
+## [1.0.3] - 2026-12-28
+
+### Adicionado
+
+- **Palmas (modo Tony Stark)**, opcional e desligado por padrão (engrenagem > Geral > Palmas):
+  duas palmas seguidas e o Jarvis cumprimenta ("Olá, senhor. Em que posso ajudar hoje?", no
+  jeito da personalidade) e solta uma música no fundo por alguns segundos; depois o volume vai
+  abaixando até sumir. Com o Spotify conectado, toca pelo Spotify a música configurada (padrão:
+  "Back in Black", AC/DC) e devolve o volume original no fim; sem Spotify, abre o link do YouTube
+  configurado numa janelinha no canto da tela, que abaixa o volume e fecha sozinha.
+  - O detector roda no próprio computador, sem IA e sem atraso, e reconhece **duas** palmas
+    secas com um intervalo curto: ignora fala, música, digitação, pancada isolada, uma palma só
+    e três palmas.
+  - Ele não escuta palmas enquanto fala, com o microfone no mudo ou enquanto a música das
+    palmas toca.
+  - Campos na engrenagem: ligar, música no Spotify, link do YouTube, **segundo onde a música
+    começa** (padrão 5, para já entrar na guitarra; 0 a 300) e segundos de música antes de
+    abaixar (5 a 60). Variável opcional `JARVIS_PALMAS`.
+- **Abrir o Jarvis junto com o Windows** (engrenagem > Geral > Ao ligar o computador), desligado
+  por padrão. Usa a lista de programas do login do próprio usuário (sem administrador) e vale na
+  hora, sem reconectar. A opção só aparece no Windows, e o desinstalador apaga a entrada.
+- **"Como está meu PC?"** por voz (`check_computer_health`, ideia de @teste2026008-del): diz o
+  uso do processador, a memória, o espaço no disco do sistema, a bateria (se tiver), há quanto
+  tempo está ligado e, se "ver os programas abertos" estiver liberado nas Permissões, os três programas que mais usam processador e memória (só o nome). Avisa
+  quando a memória passa de 90%, o disco tem menos de 10% livre, a bateria está abaixo de 15%
+  fora da tomada ou o processador está no limite, com uma sugestão em palavras. **Só lê**: nunca
+  fecha, encerra ou limpa nada, por isso fica liberado mesmo com as permissões desligadas.
+  Nova dependência: `psutil`.
+
+### Segurança
+
+- **Chaves cifradas no disco (Windows):** a chave do Google, a do ElevenLabs e o acesso ao
+  Spotify passam a ficar no `%APPDATA%\Jarvis\.env` cifrados com o DPAPI da conta do Windows
+  (`dpapi:...`). Ao abrir, o Jarvis migra as chaves antigas em texto puro: faz uma cópia
+  `.env.bak-<data-hora>` na mesma pasta e só troca o que cifrou e abriu de volta igual. Chave
+  cifrada que não abre (outro usuário ou outro PC) vale como "não definida" e a janela pede de
+  novo. Fora do Windows nada muda. O `.env` do projeto nunca é alterado (ideia de @TheRplima).
+- **Barreira de conteúdo externo:** depois de ler um site, uma pesquisa, um arquivo ou a tela,
+  ou um dado privado (notas, pastas, lembretes, programas abertos, música tocando, saúde do PC), o Jarvis não abre sites nem pesquisa até o senhor falar de novo; ele explica o que o conteúdo
+  pedia. "Pesquisa e me conta" continua funcionando (só lê os links que vieram da pesquisa)
+  (ideia de @TheRplima).
+- **Build mais seguro** (ideia de @wsantunes): `packaging/requirements-build.txt` agora tem o
+  hash SHA-256 de cada pacote (todas as dependências, inclusive as indiretas, com versão fixa,
+  para Windows x64 + Python 3.12), e o `build.ps1` instala com `pip install --require-hashes`:
+  um arquivo do PyPI que não bata com o hash registrado é recusado e o build para com uma
+  mensagem clara. O Jarvis em si é instalado com `--no-build-isolation`, usando o setuptools
+  já conferido. Inclui o `psutil` 7.2.2.
+- **GitHub Actions fixadas pelo SHA do commit** (checkout v6.1.0 e setup-python v6.3.0), com a
+  versão num comentário; o checkout não guarda o token no disco, e o workflow de testes pode
+  ser disparado à mão (`workflow_dispatch`). Testes novos em `tests/test_packaging.py`
+  garantem as duas regras.
+
 ## [1.0.2] - 2026-12-18
 
 ### Adicionado

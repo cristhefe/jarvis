@@ -539,6 +539,15 @@ def test_sessao_abre_e_fecha_a_caixa(jarvis: Any) -> None:
 
 
 # ---------------------------------------------------------------- botao (assistente)
+def test_botao_marca_a_tela_como_conteudo_externo(jarvis: Any) -> None:
+    tela.definir_capturador(Capturador(_quadro(640, 480)))
+    jarvis._sessao = SessaoTela()
+    assert not jarvis.registry._guarda_externo.contaminado
+    assert asyncio.run(jarvis.olhar_tela_pelo_botao()) == (True, "")
+    # O que esta na tela e de fora: ate o senhor falar de novo, nada sai para a internet.
+    assert jarvis.registry._guarda_externo.contaminado
+
+
 def test_botao_manda_imagem_e_depois_o_pedido(jarvis: Any) -> None:
     tela.definir_capturador(Capturador(_quadro(640, 480)))
     sessao = SessaoTela()

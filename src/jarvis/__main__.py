@@ -103,6 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = Settings.from_env(exigir_chave=args.modo != "orb")
         log_file = setup_logging(settings.log_file)
         logger.info("Jarvis %s iniciando no modo %s", __version__, args.modo)
+        _migrar_chaves()
 
         if args.modo == "orb":
             _run_orb(settings)
@@ -136,6 +137,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         _encerrar_lembretes()
     return 0
+
+
+def _migrar_chaves() -> None:
+    """No Windows, cifra (DPAPI) as chaves que ainda estao em texto puro no .env do usuario.
+
+    Faz copia ``.env.bak-<data-hora>`` antes e so troca o que abre de volta igual (veja
+    ``armazenamento.migrar_segredos``). O .env do projeto nunca e alterado. Nunca levanta.
+    """
+    try:
+        from jarvis import armazenamento
+
+        armazenamento.migrar_segredos()
+    except Exception:  # noqa: BLE001 - abrir o Jarvis nunca falha por causa da migracao
+        logger.debug("falha ao migrar as chaves do .env", exc_info=True)
 
 
 def _encerrar_lembretes() -> None:

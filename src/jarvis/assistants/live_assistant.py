@@ -32,6 +32,8 @@ from jarvis.errors import (
     marcar_dispositivo,
     tipo_de_queda,
 )
+from jarvis.palmas import DetectorPalmas
+from jarvis.palmas_musica import FADE_S, TocadorPalmas
 from jarvis.persona import build_system_prompt
 from jarvis.tools import permissoes as regras
 from jarvis.tools import tela_tools
@@ -88,6 +90,13 @@ LEMBRETE_PEDIDO = (
 )
 LEMBRETE_ESPERA_FALA_S = 8.0  # espera ele terminar a frase atual antes de anunciar (no maximo)
 LEMBRETE_VALIDADE_S = 30 * 60.0  # aviso que esperou mais que isso a sessao voltar: so na tela
+# Palmas (modo Tony Stark): duas palmas = ele cumprimenta e a musica ja comecou a tocar.
+AVISO_PALMAS = (
+    "(Aviso do sistema, nao e fala do senhor: o senhor bateu duas palmas para chamar voce. "
+    "Cumprimente agora, em voz, em UMA frase curta e no seu jeito de falar, por exemplo: "
+    '"Olá, senhor. Em que posso ajudar hoje?" Nao chame nenhuma ferramenta: a musica ja '
+    "esta tocando sozinha.)"
+)
 # Olhar a tela: folga depois de mandar a imagem, antes da resposta da ferramenta (o modelo
 # espera a resposta para falar; assim a imagem ja esta no contexto quando ele comeca).
 IMAGEM_FOLGA_S = 0.5
@@ -135,6 +144,37 @@ async def _enviar_texto(session: Any, texto: str) -> None:
     "trava"). O jeito certo e ``send_realtime_input(text=...)``.
     """
     await session.send_realtime_input(text=texto)
+
+
+class _EstadoMusicaPalmas:
+    """Musica das palmas tocando agora (vale para todos os assistentes do processo)."""
+
+    def __init__(self) -> None:
+        self.trava = threading.Lock()
+        self.thread: threading.Thread | None = None
+        # Ate quando a janelinha do YouTube segue tocando (a thread termina antes dela).
+        self.ate = 0.0
+
+    def tocando(self, observer: Any = None) -> bool:
+        with self.trava:
+            if self.thread is not None and self.thread.is_alive():
+                return True
+            if time.monotonic() >= self.ate:
+                return False
+        # Janelinha fechada no X antes do fim: as palmas voltam a valer na hora.
+        aberta = getattr(observer, "musica_youtube_aberta", None)
+        if callable(aberta):
+            try:
+                if not aberta():
+                    with self.trava:
+                        self.ate = 0.0
+                    return False
+            except Exception:  # noqa: BLE001 - na duvida, segue o relogio
+                pass
+        return True
+
+
+_MUSICA_PALMAS = _EstadoMusicaPalmas()
 
 
 class LiveAssistant:
@@ -194,6 +234,13 @@ class LiveAssistant:
         self._anuncios: asyncio.Queue[tuple[str, float]] = asyncio.Queue()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._sessao: Any = None  # sessao Live conectada agora (botao "olhar a tela")
+        # Palmas: detector so existe com o recurso ligado. O tocador roda numa thread daemon,
+        # uma por vez (palmas enquanto a musica toca sao ignoradas).
+        self._detector_palmas: DetectorPalmas | None = DetectorPalmas() if settings.palmas else None
+        self._fabrica_tocador: Any = TocadorPalmas  # testes trocam por um dublê
+        # Estado da musica das palmas: fica no MODULO (_MUSICA_PALMAS), nao no assistente,
+        # porque salvar a engrenagem cria um assistente novo com a musica ainda tocando.
+        self._tarefas_palmas: set[asyncio.Task[None]] = set()
 
     # -------------------------------------------------------------- configuracao
     def _build_elevenlabs(self) -> ElevenLabsVoice | None:
@@ -534,8 +581,16 @@ class LiveAssistant:
         """Le o microfone e envia ao modelo, exceto enquanto o Jarvis fala (anti-eco)."""
         assert self.audio is not None
         await self._mic_call(self.audio.open_mic)
+        self._ouvir_palmas(session, b"", False)  # sessao nova: esquece palma de antes da queda
         # Ambiente barulhento: so a voz bem acima do ruido de fundo chega ao Google.
         portao = PortaoRuido(CHUNK / MIC_RATE) if self.settings.ambiente_barulhento else None
+        # Musica das palmas tocando na caixa: a letra nao pode chegar ao Google como se fosse
+        # o senhor falando. Enquanto ela toca, so a voz bem acima da musica passa.
+        portao_musica = (
+            PortaoRuido(CHUNK / MIC_RATE)
+            if portao is None and self._detector_palmas is not None
+            else None
+        )
         try:
             while True:
                 data = await self._mic_call(self.audio.read_mic)
@@ -543,16 +598,23 @@ class LiveAssistant:
                 # (senao ele ouve a si mesmo). O fluxo nunca para: o detector de fala do
                 # Gemini continua acompanhando e reconhece quando o senhor volta a falar.
                 pedacos = [data]
+                ouvindo = False
                 if mudo.ativo():
                     # Botao de mudo: o Google so recebe silencio ate o senhor clicar de novo.
                     pedacos = [bytes(len(data))]
                     if portao is not None:
                         portao.reiniciar()
                 elif self._ouvindo_agora():
+                    ouvindo = True
                     nivel = pcm_level(data)
                     self._notify_optional("on_level", nivel * MIC_LEVEL_FACTOR)
                     if portao is not None:
                         pedacos = portao.processar(data, nivel)
+                    elif portao_musica is not None:
+                        if self._musica_palmas_tocando():
+                            pedacos = portao_musica.processar(data, nivel)
+                        else:
+                            portao_musica.reiniciar()
                 else:
                     pedacos = [bytes(len(data))]
                     if portao is not None:
@@ -561,11 +623,100 @@ class LiveAssistant:
                     await session.send_realtime_input(
                         audio=types.Blob(data=pedaco, mime_type=MIC_MIME_TYPE)
                     )
+                # Palmas: depois do envio (nunca atrasa o audio para o Google).
+                if self._detector_palmas is not None:
+                    self._ouvir_palmas(session, data, ouvindo)
         finally:
             try:
                 self.audio.close_mic()
             except Exception:  # noqa: BLE001 - fechar nunca esconde o erro de verdade
                 logger.debug("falha ao fechar o microfone", exc_info=True)
+
+    # ---------------------------------------------------------------------- palmas
+    def _ouvir_palmas(self, session: Any, data: bytes, ouvindo: bool) -> None:
+        """Passa o audio cru ao detector de palmas; no mudo ou falando, ele esquece tudo.
+
+        Nunca levanta: um erro no detector so vai para o log (o microfone continua).
+        """
+        detector = self._detector_palmas
+        if detector is None:
+            return
+        try:
+            if not ouvindo or self._musica_palmas_tocando():
+                # Falando, no mudo ou com a musica das palmas tocando (a bateria da musica
+                # nao pode disparar outro cumprimento): o detector esquece tudo.
+                detector.reiniciar()
+                return
+            if detector.processar(data):
+                self._disparar_palmas(session)
+        except Exception:  # noqa: BLE001 - palmas nunca derrubam o microfone
+            logger.warning("falha no detector de palmas", exc_info=True)
+
+    def _musica_palmas_tocando(self) -> bool:
+        """True enquanto a musica das palmas toca (thread viva ou janelinha do YouTube)."""
+        return _MUSICA_PALMAS.tocando(self.observer)
+
+    def _disparar_palmas(self, session: Any) -> None:
+        """Duas palmas: badge na janela, cumprimento do modelo e a musica (uma por vez)."""
+        if self._musica_palmas_tocando():
+            logger.info("palmas ignoradas: a musica das palmas ainda esta tocando")
+            return
+        logger.info("duas palmas: cumprimentando com musica")
+        self._notify_optional("on_palmas")
+        try:
+            tarefa = asyncio.get_running_loop().create_task(self._cumprimentar_palmas(session))
+            self._tarefas_palmas.add(tarefa)
+            tarefa.add_done_callback(self._tarefas_palmas.discard)
+        except RuntimeError:  # sem loop rodando (nao acontece no _listen)
+            logger.debug("sem loop para mandar o aviso das palmas", exc_info=True)
+        self._iniciar_musica_palmas()
+
+    async def _cumprimentar_palmas(self, session: Any) -> None:
+        """Manda o aviso das palmas ao modelo (tarefa propria: o _listen nao espera)."""
+        try:
+            # Como no lembrete: nao corta uma frase ou uma acao em andamento (com fone ele
+            # ouve enquanto fala), espera um pouco antes de pedir o cumprimento.
+            limite = self._clock() + LEMBRETE_ESPERA_FALA_S
+            while (self.speaking or self._tools_running()) and self._clock() < limite:
+                await asyncio.sleep(0.2)
+            await _enviar_texto(session, AVISO_PALMAS)
+        except Exception:  # noqa: BLE001 - sessao caindo: a musica toca mesmo assim
+            logger.info("nao consegui mandar o aviso das palmas", exc_info=True)
+            return
+        self._arm_reply_deadline()  # texto enviado: espera a resposta dele
+
+    def _iniciar_musica_palmas(self) -> None:
+        """Toca a musica das palmas numa thread daemon (o tocador e bloqueante)."""
+        settings = self.settings
+        abrir_youtube = getattr(self.observer, "tocar_youtube", None)
+        fabrica = self._fabrica_tocador
+
+        def tocar() -> None:
+            try:
+                tocador = fabrica(abrir_youtube=abrir_youtube)
+                onde = tocador.tocar(
+                    settings.palmas_spotify,
+                    settings.palmas_youtube,
+                    float(settings.palmas_duracao),
+                    float(settings.palmas_inicio),
+                )
+                logger.info("musica das palmas: %s", onde)
+                if onde == "youtube":
+                    # A janelinha toca sozinha por duracao + fade: palmas ficam surdas ate la.
+                    with _MUSICA_PALMAS.trava:
+                        _MUSICA_PALMAS.ate = (
+                            time.monotonic() + float(settings.palmas_duracao) + FADE_S + 2.0
+                        )
+            except Exception:  # noqa: BLE001 - a musica nunca derruba o Jarvis
+                logger.warning("falha ao tocar a musica das palmas", exc_info=True)
+
+        try:
+            thread = threading.Thread(target=tocar, name="jarvis-palmas", daemon=True)
+            with _MUSICA_PALMAS.trava:
+                _MUSICA_PALMAS.thread = thread
+            thread.start()
+        except Exception:  # noqa: BLE001 - sem thread: fica so o cumprimento
+            logger.warning("nao consegui iniciar a musica das palmas", exc_info=True)
 
     @staticmethod
     async def _mic_call(func: Any) -> Any:
@@ -588,6 +739,8 @@ class LiveAssistant:
                 if content and content.input_transcription and content.input_transcription.text:
                     user_text += content.input_transcription.text
                     self._heard_at, self._answer_logged = time.monotonic(), False
+                    if content.input_transcription.text.strip():
+                        self._barreira_externa("nova_fala_do_senhor")  # ordem nova do senhor
                     if content.input_transcription.text.strip() and not self._turn_answered:
                         self._arm_reply_deadline()  # o senhor falou: conta o tempo de resposta
                 if self._from_model(message):
@@ -932,6 +1085,7 @@ class LiveAssistant:
             return False, MSG_TELA_FALHA_ENVIO
         finally:
             del imagem  # nenhuma copia fica guardada
+        self._barreira_externa("marcar_conteudo_externo", tela_tools.NOME)  # tela = de fora
         self._notify_tool(tela_tools.NOME, ok=True)
         self._arm_reply_deadline()  # imagem enviada: espera a resposta dele
         return True, ""
@@ -1001,6 +1155,19 @@ class LiveAssistant:
         self._notify_optional("on_latency", delay)
 
     # ------------------------------------------------------------------ observador
+    # --- Barreira de conteudo externo (veja jarvis.tools.conteudo_externo) -----------------
+    # Unicos ganchos aqui: a fala nova do senhor libera a internet de novo, e a foto mandada
+    # pelo botao do olho conta como conteudo de fora. A regra fica toda no ToolRegistry.
+    def _barreira_externa(self, metodo: str, *argumentos: Any) -> None:
+        """Avisa o registro (se ele tiver a barreira). Nunca levanta."""
+        avisar = getattr(self.registry, metodo, None)
+        if not callable(avisar):
+            return
+        try:
+            avisar(*argumentos)
+        except Exception:  # noqa: BLE001 - a barreira nunca derruba a conversa
+            logger.debug("barreira de conteudo externo: falha em %s", metodo, exc_info=True)
+
     def _notify_tool(self, name: str, ok: bool) -> None:
         """Avisa o observador que uma acao terminou (com ou sem sucesso)."""
         self._notify_optional("on_tool", name, ok)

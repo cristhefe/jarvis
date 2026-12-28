@@ -888,12 +888,16 @@ def test_b1_tempo_esgotado_manda_conferir() -> None:
 def test_b2_build_usa_versoes_fixas() -> None:
     req = (RAIZ / "packaging" / "requirements-build.txt").read_text(encoding="utf-8")
     linhas = [ln.strip() for ln in req.splitlines() if ln.strip() and not ln.startswith("#")]
-    assert linhas and all(re.fullmatch(r"[A-Za-z0-9_.\-]+==[0-9][\w.]*", ln) for ln in linhas)
-    nomes = {ln.split("==")[0].lower().replace("_", "-") for ln in linhas}
+    # Cada pacote: "nome==versao \" seguido das linhas --hash=sha256 (tests/test_packaging.py
+    # confere o formato completo).
+    pacotes = [ln.removesuffix("\\").strip() for ln in linhas if not ln.startswith("--hash=")]
+    assert pacotes and all(re.fullmatch(r"[A-Za-z0-9_.\-]+==[0-9][\w.]*", ln) for ln in pacotes)
+    nomes = {ln.split("==")[0].lower().replace("_", "-") for ln in pacotes}
     for dep in ("google-genai", "pywebview", "pyinstaller", "pyaudio", "send2trash", "httpx"):
         assert dep in nomes
     build = (RAIZ / "packaging" / "build.ps1").read_text(encoding="utf-8-sig")
     assert "requirements-build.txt" in build and "--no-deps" in build
+    assert "--require-hashes" in build
     assert "pip check" in build
     assert "pip install $Raiz pyinstaller" not in build
 

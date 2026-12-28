@@ -382,8 +382,8 @@ def test_api_expoe_exatamente_os_metodos_do_contrato() -> None:
     publicos = sorted(nome for nome in dir(api) if not nome.startswith("_"))
     assert publicos == sorted(METODOS_PUBLICOS)
     # 18 + testar_som (E) + abrir_novidades e aviso_versao (B) + olhar_tela (D)
-    # + spotify_conectar e spotify_desconectar (1.0.3)
-    assert len(METODOS_PUBLICOS) == 24
+    # + spotify_conectar e spotify_desconectar (1.0.2) + definir_inicio_windows (1.0.3)
+    assert len(METODOS_PUBLICOS) == 25
     assert all(nome.startswith("_") for nome in vars(api))
 
 
@@ -400,7 +400,7 @@ def test_estado_config_sem_chave(pastas: dict[str, Path]) -> None:
         "chave_final": "",
     }
     assert estado["fonte_voz"] == "google"
-    assert estado["versao"] == "1.0.2"
+    assert estado["versao"] == "1.0.3"
     assert estado["pasta_config"] == str(pastas["usuario"])
     assert [v["id"] for v in estado["vozes"]] == list(vozes.IDS)
     assert set(estado) >= {

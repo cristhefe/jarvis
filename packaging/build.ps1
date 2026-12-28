@@ -5,7 +5,8 @@
 .DESCRIPTION
     1. cria (ou reaproveita) o ambiente de build .venv-build na raiz do projeto;
     2. instala nele as versoes EXATAS de packaging\requirements-build.txt (Jarvis, PyInstaller
-       e todas as dependencias) e depois o Jarvis sem dependencias extras;
+       e todas as dependencias), conferindo o hash SHA-256 de cada arquivo (--require-hashes),
+       e depois o Jarvis sem dependencias extras;
     3. roda o PyInstaller com packaging\jarvis.spec (gera dist\Jarvis\Jarvis.exe);
     4. acha o ISCC.exe do Inno Setup 6 e compila packaging\jarvis.iss;
     5. mostra o caminho e o SHA-256 do instalador (para o VirusTotal e a pagina de download).
@@ -82,11 +83,35 @@ if (-not (Test-Path $PyVenv)) {
 }
 
 if (-not (Test-Path $Requisitos)) { Falhar "nao achei $Requisitos (versoes fixas do build)." }
-Escrever "Instalando as versoes fixas de packaging\requirements-build.txt"
-& $PyVenv -m pip install --require-virtualenv --quiet -r $Requisitos
-Conferir "A instalacao das dependencias (versoes fixas)"
+# Etapa 1: so o setuptools (conferido pelo hash). Sem ele no ambiente, o pip montaria um
+# ambiente isolado para os pacotes que so existem como codigo-fonte (ex.: proxy_tools) e
+# baixaria um setuptools sem hash. Etapa 2: o resto, com --no-build-isolation.
+$linhasReq = Get-Content -LiteralPath $Requisitos
+$blocoSetuptools = @()
+$dentro = $false
+foreach ($l in $linhasReq) {
+    if ($l -match "^setuptools==") { $dentro = $true; $blocoSetuptools += $l; continue }
+    if ($dentro -and $l -match "^\s+--hash=") { $blocoSetuptools += $l; continue }
+    $dentro = $false
+}
+if ($blocoSetuptools.Count -lt 2) { Falhar "nao achei o setuptools com hash em $Requisitos." }
+$ReqSetuptools = Join-Path $Venv "requisitos-setuptools.txt"
+Set-Content -LiteralPath $ReqSetuptools -Value $blocoSetuptools -Encoding ascii
+Escrever "Instalando o setuptools conferido (etapa 1 de 2)"
+& $PyVenv -m pip install --require-virtualenv --require-hashes --quiet -r $ReqSetuptools
+Conferir "A instalacao do setuptools"
+Escrever "Instalando as versoes fixas de packaging\requirements-build.txt (conferindo o SHA-256)"
+& $PyVenv -m pip install --require-virtualenv --require-hashes --no-build-isolation --quiet -r $Requisitos
+if ($LASTEXITCODE -ne 0) {
+    Falhar ("a instalacao das dependencias falhou (codigo $LASTEXITCODE). Se a mensagem acima fala " +
+        "em 'hash' (THESE PACKAGES DO NOT MATCH THE HASHES), o arquivo baixado do PyPI nao e o " +
+        "que foi conferido: nao continue o build. Confira a internet/proxy e tente de novo; se " +
+        "voce trocou uma versao ou acrescentou um pacote, gere os hashes de novo como explica o " +
+        "cabecalho de packaging\requirements-build.txt. Nunca tire o --require-hashes.")
+}
 Escrever "Instalando o Jarvis (sem buscar outras versoes de dependencias)"
-& $PyVenv -m pip install --require-virtualenv --quiet --no-deps $Raiz
+# --no-build-isolation: usa o setuptools ja instalado (com hash) em vez de baixar outro sem conferir.
+& $PyVenv -m pip install --require-virtualenv --quiet --no-deps --no-build-isolation $Raiz
 Conferir "A instalacao do Jarvis"
 & $PyVenv -m pip check
 Conferir "A conferencia das dependencias (pip check)"

@@ -91,6 +91,13 @@ class TextAssistant:
 
     def ask(self, text: str) -> str:
         """Manda a fala ao Gemini e devolve a resposta. Nunca levanta excecao."""
+        # Ordem nova do senhor: a internet volta a valer (veja tools/conteudo_externo.py).
+        nova_fala = getattr(self.registry, "nova_fala_do_senhor", None)
+        if callable(nova_fala):
+            try:
+                nova_fala()
+            except Exception:  # noqa: BLE001 - a barreira nunca derruba a conversa
+                logger.debug("falha ao avisar fala nova ao registro", exc_info=True)
         try:
             return self._send(text)
         except errors.ClientError as error:  # chave errada, cota estourada etc.

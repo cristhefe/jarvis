@@ -14,6 +14,7 @@ from jarvis.tools.security import PathGuard
 EXPECTED_NAMES = [
     # system
     "current_time",
+    "check_computer_health",
     # apps
     "list_open_apps",
     "open_app",

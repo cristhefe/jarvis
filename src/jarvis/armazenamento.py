@@ -10,7 +10,11 @@ Regras:
   ficam exatamente como estavam;
 - valores so com caracteres seguros (sem quebra de linha, aspas, espaco, ``#`` ou ``$``), para
   ninguem conseguir injetar outra variavel pelo valor;
-- nenhum valor e escrito em log ou devolvido em mensagem.
+- nenhum valor e escrito em log ou devolvido em mensagem;
+- no Windows, as chaves de verdade (``SEGREDOS_CIFRADOS``) sao gravadas cifradas com o DPAPI
+  (veja ``jarvis.cofre``) e abertas na leitura; valores antigos em texto puro continuam
+  valendo e sao migrados na abertura do Jarvis (``migrar_segredos``), com copia
+  ``.env.bak-<data-hora>`` antes.
 """
 
 from __future__ import annotations
@@ -19,9 +23,13 @@ import io
 import logging
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
+
+from jarvis import cofre
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +51,10 @@ CHAVES_PERMITIDAS: frozenset[str] = frozenset(
         SPOTIFY_CLIENT_ID,
         SPOTIFY_REFRESH_TOKEN,
     }
+)
+# Variaveis que sao segredo de verdade: cifradas no disco (o resto e so configuracao).
+SEGREDOS_CIFRADOS: frozenset[str] = frozenset(
+    {GEMINI_API_KEY, ELEVENLABS_API_KEY, SPOTIFY_REFRESH_TOKEN}
 )
 
 _VALOR_SEGURO = re.compile(r"[A-Za-z0-9_.:\-]{1,256}")
@@ -108,28 +120,17 @@ def salvar_segredos(alteracoes: Mapping[str, str | None], caminho: Path | None =
             logger.warning("valor recusado para %s (formato invalido)", nome)
             return False
 
-    temporario: str | None = None
+    gravar = {
+        nome: cofre.proteger(valor) if valor and nome in SEGREDOS_CIFRADOS else valor
+        for nome, valor in alteracoes.items()
+    }
     try:
         arquivo = caminho or caminho_env_usuario()
-        linhas = _ler_linhas(arquivo)
-        novas = _aplicar(linhas, alteracoes)
-        arquivo.parent.mkdir(parents=True, exist_ok=True)
-        descritor, temporario = tempfile.mkstemp(prefix=".env-", suffix=".tmp", dir=arquivo.parent)
-        with os.fdopen(descritor, "w", encoding="utf-8", newline="\n") as saida:
-            saida.write("".join(novas))
-            saida.flush()
-            os.fsync(saida.fileno())
-        os.replace(temporario, arquivo)
-        temporario = None
+        novas = _aplicar(_ler_linhas(arquivo), gravar)
+        _gravar_atomico(arquivo, "".join(novas))
     except (OSError, UnicodeError, RuntimeError):
         logger.warning("nao consegui salvar as chaves em %s", sorted(alteracoes), exc_info=True)
         return False
-    finally:
-        if temporario is not None:
-            try:
-                os.unlink(temporario)
-            except OSError:
-                pass
     logger.info("chaves atualizadas no .env do usuario: %s", ", ".join(sorted(alteracoes)))
     return True
 
@@ -156,9 +157,14 @@ def ler_env_usuario(caminho: Path | None = None) -> dict[str, str]:
     Usado para o que so a janela grava (como o acesso ao Spotify): nunca le o ``.env`` do
     projeto nem o ambiente.
     """
+    valores = _ler_env_bruto(caminho or caminho_env_usuario())
+    return {k: cofre.revelar(v) if k in SEGREDOS_CIFRADOS else v for k, v in valores.items()}
+
+
+def _ler_env_bruto(arquivo: Path) -> dict[str, str]:
+    """Variaveis do arquivo como estao no disco (segredos ainda cifrados); ``{}`` se falhar."""
     from dotenv import dotenv_values
 
-    arquivo = caminho or caminho_env_usuario()
     try:
         if not arquivo.exists():
             return {}
@@ -167,6 +173,96 @@ def ler_env_usuario(caminho: Path | None = None) -> dict[str, str]:
         logger.warning("nao consegui ler o .env do usuario", exc_info=True)
         return {}
     return {k: v for k, v in valores.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def migrar_segredos(caminho: Path | None = None, agora: datetime | None = None) -> bool:
+    """Cifra os segredos que ainda estao em texto puro no ``.env`` do usuario.
+
+    Roda na abertura do Jarvis. So mexe no ``.env`` da pasta do usuario (nunca no do
+    projeto). Fora do Windows nao faz nada. Para cada segredo em texto puro, so troca se
+    conseguiu cifrar E abrir de volta igual; antes de regravar, copia o arquivo para
+    ``.env.bak-<data-hora>`` na mesma pasta (a copia nunca e apagada). Depois de gravar, le de
+    novo: se algum segredo nao voltar igual, devolve o conteudo original.
+
+    Args:
+        caminho: arquivo a migrar; None usa ``caminho_env_usuario()``.
+        agora: data-hora do nome da copia (testes); None usa a hora atual.
+
+    Returns:
+        True se regravou com segredos cifrados; False se nao havia o que fazer ou falhou.
+        Nunca levanta.
+    """
+    if not cofre.IS_WINDOWS:
+        return False
+    try:
+        arquivo = caminho or caminho_env_usuario()
+        if not arquivo.is_file():
+            return False
+        originais = _ler_env_bruto(arquivo)
+        trocas: dict[str, str] = {}
+        for nome in sorted(SEGREDOS_CIFRADOS):
+            valor = originais.get(nome, "").strip()
+            if not valor or cofre.protegido(valor) or not valor_seguro(valor):
+                continue
+            cifrado = cofre.proteger(valor)
+            # Ida e volta: so troca se cifrou de verdade e abre igual ao original.
+            if cofre.protegido(cifrado) and cofre.revelar(cifrado) == valor:
+                trocas[nome] = cifrado
+        if not trocas:
+            return False
+        conteudo_original = arquivo.read_bytes()
+        copia = _caminho_copia(arquivo, agora or datetime.now())
+        shutil.copy2(arquivo, copia)
+        _gravar_atomico(arquivo, "".join(_aplicar(_ler_linhas(arquivo), trocas)))
+        relidos = ler_env_usuario(arquivo)
+        if any(relidos.get(nome, "").strip() != originais[nome].strip() for nome in trocas):
+            logger.warning("migracao das chaves nao conferiu; voltei o .env original")
+            _gravar_atomico(arquivo, conteudo_original)
+            return False
+    except Exception:  # noqa: BLE001 - migrar nunca impede o Jarvis de abrir
+        logger.warning("nao consegui cifrar as chaves do .env do usuario", exc_info=True)
+        return False
+    logger.info(
+        "chaves cifradas no .env do usuario: %s (copia em %s)",
+        ", ".join(sorted(trocas)),
+        copia.name,
+    )
+    return True
+
+
+def _caminho_copia(arquivo: Path, agora: datetime) -> Path:
+    """``.env.bak-AAAAMMDD-HHMMSS`` na mesma pasta; se ja existir, acrescenta ``-2``, ``-3``..."""
+    base = arquivo.with_name(f"{arquivo.name}.bak-{agora:%Y%m%d-%H%M%S}")
+    copia = base
+    numero = 2
+    while copia.exists():
+        copia = base.with_name(f"{base.name}-{numero}")
+        numero += 1
+    return copia
+
+
+def _gravar_atomico(arquivo: Path, conteudo: str | bytes) -> None:
+    """Grava num temporario da mesma pasta e troca com ``os.replace``. Levanta OSError."""
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    descritor, temporario = tempfile.mkstemp(prefix=".env-", suffix=".tmp", dir=arquivo.parent)
+    try:
+        if isinstance(conteudo, bytes):
+            with os.fdopen(descritor, "wb") as saida:
+                saida.write(conteudo)
+                saida.flush()
+                os.fsync(saida.fileno())
+        else:
+            with os.fdopen(descritor, "w", encoding="utf-8", newline="\n") as saida:
+                saida.write(conteudo)
+                saida.flush()
+                os.fsync(saida.fileno())
+        os.replace(temporario, arquivo)
+    except BaseException:
+        try:
+            os.unlink(temporario)
+        except OSError:
+            pass
+        raise
 
 
 def _ler_linhas(arquivo: Path) -> list[str]:

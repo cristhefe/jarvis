@@ -8,7 +8,8 @@ Modelo (nomes fixos, guardado em ``preferencias.json`` na chave ``"permissoes"``
 
 Regras:
 - PADRAO TUDO DESLIGADO. Sem chave no arquivo, arquivo corrompido ou valor estranho: desligado.
-- So ``current_time`` e sempre liberada.
+- So as leituras locais seguras ficam sempre liberadas: ``current_time`` (hora) e
+  ``check_computer_health`` (saude do PC; so le numeros, nunca fecha nem limpa nada).
 - Ferramenta que nao esta no mapa ``EXIGENCIAS`` fica bloqueada (lista fechada).
 - ``outros_drives`` e um modificador aplicado no caminho (``PathGuard``), nao uma ferramenta.
 
@@ -67,6 +68,8 @@ _EXCLUIR = (CHAVE_ARQUIVOS, "ler_gravar_excluir")
 EXIGENCIAS: Mapping[str, tuple[str, Any] | None] = types.MappingProxyType(
     {
         "current_time": None,
+        # leitura local segura: so numeros do proprio PC (nunca fecha, mata ou limpa nada)
+        "check_computer_health": None,
         # programas
         "list_open_apps": (CHAVE_APPS, True),
         "open_app": (CHAVE_APPS, True),
@@ -114,6 +117,7 @@ EXIGENCIAS: Mapping[str, tuple[str, Any] | None] = types.MappingProxyType(
 # Nomes que a pessoa ve/ouve (com acento), usados na mensagem de bloqueio.
 NOMES_AMIGAVEIS: Mapping[str, str] = types.MappingProxyType(
     {
+        "check_computer_health": "ver como está o computador",
         "list_open_apps": "ver os programas abertos",
         "open_app": "abrir programas",
         "close_app": "fechar programas",

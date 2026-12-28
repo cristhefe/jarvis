@@ -47,6 +47,8 @@ Software Sênior e Especialista em IA ([@mateusmirandaia.ia](https://www.instagr
 - **Modo texto** no terminal, para quem não tem microfone ou quer testar rápido.
 - **Executa ações no Windows** a partir de uma **lista fechada** de ferramentas:
   - dizer a data e a hora;
+  - dizer **como está o computador** (processador, memória, disco, bateria, tempo ligado e os
+    programas que mais pesam), só lendo, com alertas e dicas em palavras;
   - listar, abrir e fechar aplicativos (calculadora, bloco de notas, Chrome, Word, Excel, Spotify...);
   - abrir sites e fazer pesquisas no Google;
   - **ler e resumir páginas e PDFs da internet** e pesquisar sem abrir o navegador ("o que diz
@@ -261,7 +263,7 @@ O botão de **engrenagem**, no canto superior direito, abre as configurações e
 
 | Aba | O que tem |
 |---|---|
-| **Geral** | Como ele te chama, **em que idioma conversamos** (Português do Brasil, que é o padrão, Português de Portugal, Espanhol ou Inglês: ele fica preso no idioma escolhido e não tenta adivinhar outro), **qual é o meu jeito de falar** (veja [Personalidades](#personalidades)), as **cores do painel**, **Qual voz eu uso?** (Google ou ElevenLabs), a voz do Google (com **Ouvir**), a caixinha **"Estou usando fone de ouvido"**, a caixinha **"Ambiente barulhento"** (TV, gente conversando: ele só escuta a voz que se destaca do barulho), a caixinha **"Anti-eco forte"** (se ele se ouve pela caixa de som), os botões **Testar som** e **Testar microfone** (com a barra de nível) e o visual. |
+| **Geral** | Como ele te chama, **em que idioma conversamos** (Português do Brasil, que é o padrão, Português de Portugal, Espanhol ou Inglês: ele fica preso no idioma escolhido e não tenta adivinhar outro), **qual é o meu jeito de falar** (veja [Personalidades](#personalidades)), as **cores do painel**, **abrir junto com o Windows**, **Qual voz eu uso?** (Google ou ElevenLabs), a voz do Google (com **Ouvir**), a caixinha **"Estou usando fone de ouvido"**, a caixinha **"Ambiente barulhento"** (TV, gente conversando: ele só escuta a voz que se destaca do barulho), a caixinha **"Anti-eco forte"** (se ele se ouve pela caixa de som), os botões **Testar som** e **Testar microfone** (com a barra de nível) e o visual. |
 | **Permissões** | O que o Jarvis pode fazer no seu computador. Tudo começa desligado. Veja [Permissões](#permissões). |
 | **Chave do Google** | Mostra só o final da chave salva (`…abcd`), botão para criar uma chave nova, campo para colar e **Testar**. |
 | **Voz personalizada (ElevenLabs)** | Liga uma voz do ElevenLabs (opcional e paga). Veja [Voz do ElevenLabs](#voz-do-elevenlabs-opcional-e-paga). |
@@ -323,10 +325,26 @@ Sem conectar, ele continua pausando e pulando a música pelas teclas de mídia d
 
 Passo a passo completo, o que ele guarda e problemas comuns: [docs/SPOTIFY.md](docs/SPOTIFY.md).
 
+## Palmas (modo Tony Stark)
+
+Como o Tony Stark entrando na oficina: **bata duas palmas** e o Jarvis te cumprimenta ("Olá,
+senhor. Em que posso ajudar hoje?") com uma música tocando no fundo. Depois de alguns segundos a
+música vai abaixando até sumir, e ele continua te ouvindo.
+
+- Ligue em engrenagem > **Geral** > **Palmas (modo Tony Stark)** e clique em **Salvar e aplicar**.
+  Vem desligado.
+- Com o [Spotify](#spotify) conectado, a música toca pelo Spotify (padrão: "Back in Black",
+  AC/DC). Sem Spotify, ela abre o **link do YouTube** que você escolher numa janelinha no canto
+  da tela, que fecha sozinha.
+- Para testar, bata duas palmas secas, com meio segundo entre elas: aparece 👏 no topo.
+- Ele não reage enquanto está falando, com o microfone no mudo ou enquanto a música toca. Uma
+  palma só ou três palmas não contam (de propósito, para não disparar à toa).
+
 ## Permissões
 
 Na engrenagem, aba **Permissões**, você escolhe o que o Jarvis pode fazer. **Tudo começa
-desligado**, então, logo depois de instalar, ele só conversa e diz as horas. Se você pedir algo
+desligado**, então, logo depois de instalar, ele só conversa, diz as horas e diz como está o
+computador (essas duas são só leitura, por isso ficam sempre liberadas). Se você pedir algo
 desligado, ele avisa: "Essa ação está desligada nas permissões." A mudança vale na hora, sem
 reiniciar.
 
@@ -370,6 +388,7 @@ eles usam a chave que você já salvou pela janela (ou a do `.env`). Sem chave, 
 ### Exemplos de comandos de voz
 
 - "Que horas são?"
+- "Como está meu PC?" / "Por que o computador está lento?" / "Quanto de bateria eu tenho?"
 - "Abre a calculadora." / "Abre o Spotify."
 - "Quais aplicativos estão abertos?"
 - "Fecha o navegador." / "Fecha o bloco de notas à força."
@@ -389,6 +408,7 @@ eles usam a chave que você já salvou pela janela (ou a do `.env`). Sem chave, 
 - "Anota aí: comprar ração." / "Lê minhas anotações."
 - "Aumenta o volume." / "Volume no 30." / "Pausa a música." / "Próxima."
 - Com o [Spotify](#spotify) conectado: "Toca Legião Urbana." / "O que está tocando?" / "Põe Evidências na fila."
+- Com as [palmas](#palmas-modo-tony-stark) ligadas: 👏👏 e ele te cumprimenta com música.
 - "Olha minha tela: que erro é esse?" / "Isso aqui é golpe?"
 
 Cada um desses só funciona com a permissão certa ligada (veja [Permissões](#permissões)).
@@ -602,12 +622,17 @@ O Jarvis foi feito para ser seguro para qualquer pessoa que baixar:
   a pasta do Jarvis e a pasta das configurações (`%APPDATA%\Jarvis`, onde fica a sua chave):
   nada é criado, movido ou apagado nelas.
 - **Nunca sobrescreve.** Mover, copiar ou criar com um nome que já existe é recusado.
+- **"Como está meu PC?" só lê.** Ele lê números (processador, memória, disco, bateria, tempo
+  ligado) e só o nome dos programas que mais pesam; nunca fecha, encerra ou limpa nada.
 - **Processos do sistema e o terminal do Jarvis não podem ser fechados.**
 - **Spotify (opcional) com login seguro.** O login usa PKCE (sem senha do app), a volta do
   login só é aceita no próprio computador (`127.0.0.1`), e o Jarvis só pede para ver e
   controlar o player. A autorização fica junto com as chaves e nunca aparece na tela nem no log.
 - **A chave não sai do seu computador** (só vai para o Google). Ela fica em
-  `%APPDATA%\Jarvis\.env`, nunca aparece no log, e a janela mostra só os 4 últimos caracteres.
+  `%APPDATA%\Jarvis\.env`, **cifrada com o DPAPI do Windows** (presa à sua conta), nunca
+  aparece no log, e a janela mostra só os 4 últimos caracteres.
+- **Texto de fora não abre a internet.** Depois de ler um site, uma pesquisa, um arquivo ou a
+  tela, ele só abre sites ou pesquisa de novo quando você pedir com a própria voz.
 
 Detalhes em [docs/SEGURANCA.md](docs/SEGURANCA.md). Achou uma falha? Veja [SECURITY.md](SECURITY.md).
 
@@ -624,6 +649,7 @@ jarvis/
 │   ├── __main__.py           # linha de comando (jarvis / python -m jarvis)
 │   ├── config.py             # Settings: lê ambiente, .env do projeto, .env do usuário e preferências
 │   ├── armazenamento.py      # grava as chaves no .env da pasta do usuário (atômico)
+│   ├── cofre.py              # cifra as chaves com o DPAPI do Windows (dpapi:...)
 │   ├── controlador.py        # liga, desliga e reinicia o assistente de voz sem travar a janela
 │   ├── verificacao.py        # testa as chaves do Google e do ElevenLabs
 │   ├── microfone.py          # teste do microfone do assistente de configuração
@@ -782,6 +808,8 @@ nova fora da lista fechada de ferramentas e nada de enfraquecer as permissões.
 | A voz dele está robótica, metálica ou com som de telefone | Clique em **Testar som** na engrenagem. Se a frase gravada também sair estranha, o problema é o fone ou o driver: com fone **Bluetooth**, use o microfone do computador e deixe o fone só como saída (quando o microfone do fone é usado, o Windows passa para o modo "viva-voz" e todo o som fica com cara de telefone). Se só a voz ao vivo engasgar, é a internet: tente `JARVIS_PREBUFFER_MS=300`. |
 | O lembrete tocou, mas a notificação não apareceu | Confira se as notificações do Windows estão ligadas (Configurações > Sistema > Notificações) e se o modo "Não perturbe" está desligado. |
 | Ele diz "Desculpe, estou tendo problemas com a sua internet" | O Google não respondeu em 12 s ou a conexão caiu. Ele reconecta sozinho; espere um pouco e fale de novo. Se repetir sempre, confira a internet. |
+| Bato duas palmas e nada acontece | Confira se **Palmas** está ligado e salvo. Bata duas palmas **secas e fortes**, com uns meio segundo entre elas, e espere: ele responde logo depois da segunda. Uma palma só ou três não contam. Se o Windows tiver "supressão de ruído" ou "Voice Clarity" ligado no microfone, ele pode apagar as palmas: desligue em Configurações > Som > Microfone. |
+| A música das palmas não toca pelo YouTube | Confira se o link é de um vídeo do YouTube (youtube.com/watch?v=... ou youtu.be/...). Se a janelinha abrir sem som, clique no vídeo uma vez. |
 | Algo com o Spotify ("não está conectado", "não aceitou o login", "nenhum aparelho") | Veja a tabela em [docs/SPOTIFY.md](docs/SPOTIFY.md#problemas-comuns). |
 | Qualquer outro problema | Veja o log (engrenagem > Sobre > Logs > **Abrir pasta**): o erro completo fica registrado lá. |
 

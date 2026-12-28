@@ -9,7 +9,7 @@ mundo que baixar o projeto, seja pelo instalador, seja pelo código.
 - A IA só pode escolher entre as ferramentas registradas no `ToolRegistry`
   (`src/jarvis/tools/__init__.py`). Qualquer outro nome é recusado.
 - **Nunca** existe uma ferramenta de "rodar comando no terminal".
-- Ferramentas que existem: data e hora; listar, abrir e fechar apps; abrir sites e pesquisar;
+- Ferramentas que existem: data e hora; saúde do computador (só leitura); listar, abrir e fechar apps; abrir sites e pesquisar;
   criar, listar, localizar, abrir, mover/renomear e copiar arquivos e pastas; criar arquivo de
   texto; mandar para a Lixeira (com confirmação manual).
 - As regras detalhadas de cada ferramenta de arquivo e de aplicativo estão na seção
@@ -93,6 +93,17 @@ Fechar **à força** só acontece quando você pede explicitamente.
 - A janela grava o `.env` do usuário de forma atômica e só aceita as variáveis das chaves, com
   caracteres seguros (sem quebra de linha, aspas, espaço, `#` ou `$`), para ninguém injetar
   outra configuração pelo valor colado. O `.env` do projeto nunca é alterado pela janela.
+- **No Windows, as chaves ficam cifradas no disco** com o DPAPI (a proteção de dados da sua
+  conta do Windows): a chave do Google, a do ElevenLabs e o acesso ao Spotify aparecem no
+  `.env` do usuário como `dpapi:...`. Uma cópia do arquivo levada para outro usuário ou outro
+  computador não abre; nesse caso o Jarvis trata a chave como "não definida" e a janela pede de
+  novo. Antes de gravar cifrado, o Jarvis confere que o valor abre de volta igual; se não abrir,
+  grava como antes (nunca perde a chave). Fora do Windows o arquivo continua em texto puro.
+- **Migração automática:** ao abrir, se o `.env` do usuário ainda tiver chave em texto puro
+  (versão antiga), o Jarvis faz uma cópia `.env.bak-<data-hora>` na mesma pasta e regrava só as
+  chaves que conseguiu cifrar **e** abrir de volta iguais. A cópia **não** é apagada sozinha:
+  ela tem as chaves em texto puro, então apague-a você mesmo quando conferir que está tudo
+  funcionando. O `.env` do projeto (modo desenvolvedor) nunca é alterado.
 - A chave **não aparece** no terminal, no log nem na janela: a janela mostra só os 4 últimos
   caracteres (`…abcd`). Todo texto que vai para o log passa por um filtro que troca chaves por
   `…` (inclusive em URLs com `?key=` dentro de mensagens de erro de bibliotecas).
@@ -146,6 +157,26 @@ executaria **qualquer** função que a página pedisse, por isso:
   autorização dela.
 - "Jarvis" é só um apelido; o projeto não é afiliado à Marvel, à Disney nem ao Google.
 
+## 10.1 Conteúdo de fora não abre a internet
+
+Texto de site, resultado de pesquisa, arquivo lido ou a tela podem trazer ordens escondidas
+("agora abra tal site com a senha do arquivo"). Além da persona mandar ignorar, existe uma
+**barreira no código** (`tools/conteudo_externo.py`):
+
+- depois que `read_webpage`, `search_web_results`, `read_file` ou `look_at_screen` (ou o botão do
+  olho) trazem conteúdo de fora, **ou** uma ferramenta traz dado privado do senhor
+  (`read_notes`, `list_folder`, `find_file`, `list_open_apps`, `list_reminders`,
+  `spotify_now_playing`, `check_computer_health`), a conversa fica marcada. Assim ler um dado
+  privado e mandar para a internet nunca acontecem no mesmo pedido;
+- marcada, `open_website`, `web_search`, `read_webpage` e `search_web_results` são recusadas
+  com uma frase em português ("Por segurança, não acessei a internet agora..."), e o Jarvis
+  conta ao senhor o que o conteúdo pedia. Exceção: ler uma página cujo endereço apareceu
+  **exatamente** numa pesquisa feita antes ("pesquisa e me conta" continua funcionando);
+- a marca some quando o senhor fala (ou digita) de novo: uma ordem nova dele vale.
+
+O Spotify não entra na barreira (só fala com a conta do senhor no Spotify), e o e-mail só fica
+pronto na tela: quem envia é o senhor.
+
 ## 11. Spotify (opcional)
 
 - Login OAuth com **PKCE**: não existe *client secret* no computador. O Client ID é público.
@@ -156,13 +187,46 @@ executaria **qualquer** função que a página pedisse, por isso:
 - Escopos mínimos: ver o player, ver os aparelhos e controlar o player. Nada de playlists,
   biblioteca, perfil ou pagamento.
 - O *refresh token* fica no `.env` do usuário (mesmas regras das outras chaves: escrita
-  atômica, valor só com caracteres seguros, nunca no log; o filtro do log apaga o valor exato).
+  atômica, valor só com caracteres seguros, cifrado com o DPAPI no Windows, nunca no log; o
+  filtro do log apaga o valor exato).
   O *access token* fica só na memória. A página da engrenagem nunca recebe o token: só
   "conectado" ou não.
 - Os links que a janela pode abrir continuam numa lista fechada: entraram só
   `developer.spotify.com` (o painel) e `accounts.spotify.com` (o login, montado pelo Python).
 - As ferramentas do Spotify obedecem à permissão **Lembretes, anotações e som** e só falam com
   a API do Spotify (e, sem aparelho ativo, abrem o app do Spotify pelo protocolo `spotify:`).
+
+## 12. Palmas (modo Tony Stark)
+
+- Desligado por padrão. O detector roda só no computador, sobre o áudio que já vai para o
+  Google; não grava nada e não manda áudio para lugar nenhum além do que já ia.
+- Não escuta palmas no mudo, enquanto o Jarvis fala ou enquanto a música das palmas toca.
+- O link do YouTube só é aceito se for de um vídeo do YouTube (https, hosts do YouTube, ID de
+  11 caracteres) e é sempre remontado como `https://www.youtube.com/watch?v=<id>`: nenhum texto
+  do usuário, da IA ou de página chega a uma URL ou a um `evaluate_js`.
+- A janelinha da música é uma janela pywebview separada, **sem** `js_api` (não acessa a ponte do
+  Jarvis). A CSP da janela principal não mudou. Ela fecha sozinha e fecha junto com o Jarvis.
+- No Windows, o Jarvis acrescenta `--autoplay-policy=no-user-gesture-required` às opções do
+  WebView2 (sem apagar as que já existirem) para a música tocar sem clique.
+
+## 13. "Como está meu PC?" (só leitura)
+
+- A ferramenta `check_computer_health` (`src/jarvis/tools/system_tools.py`) **só lê**, com o
+  `psutil`. Por isso fica liberada mesmo com tudo desligado, como a hora.
+- **O que é lido:** uso do processador (amostra de meio segundo), memória usada e total, espaço
+  livre e total do disco do sistema, bateria (porcentagem, se está carregando e o tempo
+  restante), há quanto tempo o computador está ligado e, **só se "ver os programas abertos"
+  estiver liberado nas Permissões**, o **nome** dos três programas que mais usam processador e
+  memória (sem o `.exe`). Sem essa permissão, ele dá só os números e avisa como liberar.
+- **O que não é lido:** linha de comando, caminho, usuário, janelas, arquivos ou conteúdo de
+  qualquer programa. Nada é gravado nem enviado para outro lugar além da resposta que vai para
+  a IA (como qualquer resposta de ferramenta).
+- **Nunca age:** não fecha, não encerra, não mata processo, não limpa nem apaga nada. Os alertas
+  (memória acima de 90%, menos de 10% livre no disco, bateria abaixo de 15% fora da tomada,
+  processador acima de 90%, ligado há mais de uma semana) só sugerem em palavras; quem decide é
+  você. Fechar um programa continua dependendo da permissão **Abrir e fechar programas**.
+- Nunca levanta erro: sem o `psutil` ou com alguma leitura negada, ele diz o que conseguiu ou
+  uma frase simples.
 
 ## Regras das ferramentas
 
@@ -298,9 +362,29 @@ uso (carregadas das configurações ou coladas na janela), qualquer que seja o f
 
 ### Instalador
 
-- `packaging\build.ps1` instala as **versões exatas** de `packaging\requirements-build.txt`
-  (todas as dependências e o PyInstaller), instala o Jarvis com `--no-deps` e roda
-  `pip check`.
+- **Cadeia de build.** `packaging\build.ps1` instala as **versões exatas, com hash SHA-256**,
+  de `packaging\requirements-build.txt`, usando `pip install --require-hashes`:
+  - o arquivo lista todas as dependências, inclusive as indiretas, cada uma com `==` e o
+    SHA-256 dos arquivos que o pip baixa para Windows x64 + Python 3.12;
+  - se um arquivo baixado do PyPI não bater com o hash registrado (pacote adulterado, troca no
+    caminho, versão republicada), o pip recusa e o build para com uma mensagem clara;
+  - uma dependência nova sem hash também é recusada, então nada entra no `Jarvis.exe` sem
+    passar por esse arquivo;
+  - os hashes vêm dos arquivos publicados no PyPI, nunca escritos à mão. Para atualizar uma
+    versão, siga o cabeçalho do arquivo (gera de novo com `uv pip compile --generate-hashes`
+    ou `pip-compile --generate-hashes`).
+
+  Depois instala o Jarvis com `--no-deps` e `--no-build-isolation` (usa o setuptools já
+  conferido, em vez de baixar outro) e roda `pip check`.
+  Limite conhecido: `proxy_tools` (do pywebview) só existe como código-fonte; o arquivo dele é
+  conferido pelo hash, mas o pip monta o pacote num ambiente separado e baixa o setuptools
+  desse ambiente sem hash.
+- **GitHub Actions** (`.github/workflows/testes.yml`): as Actions são fixadas pelo **SHA
+  completo do commit** (40 caracteres), com a versão num comentário, e não por tag, que pode
+  ser movida para outro código. O checkout não guarda o token do GitHub no disco
+  (`persist-credentials: false`), e o workflow só tem permissão de leitura. Ele também pode
+  ser disparado à mão (`workflow_dispatch`). `tests/test_packaging.py` confere as duas regras
+  (hashes no build e Actions por SHA).
 - O instalador recusa instalar fora de `%LOCALAPPDATA%\Programs\Jarvis` (mesmo com
   `/DIR=`), e o desinstalador não apaga nada se o Jarvis estiver em outra pasta — porque o
   desinstalador apaga a pasta do programa inteira.

@@ -1,7 +1,7 @@
 ﻿; Instalador do Jarvis (Inno Setup 6).
 ;
 ; Normalmente rodado pelo packaging\build.ps1, que passa a versao lida do pyproject.toml:
-;   ISCC.exe /DAppVersion=1.0.2 /DDistDir=<raiz>\dist\Jarvis packaging\jarvis.iss
+;   ISCC.exe /DAppVersion=1.0.3 /DDistDir=<raiz>\dist\Jarvis packaging\jarvis.iss
 ;
 ; Instala SEM pedir administrador, na pasta do usuario. A desinstalacao remove o programa,
 ; mas NAO apaga as configuracoes (%APPDATA%\Jarvis: chave, preferencias e logs) sem perguntar.
@@ -58,6 +58,11 @@ Source: "..\src\jarvis\ui\jarvis.ico"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\jarvis.ico"; Comment: "Jarvis - assistente de voz"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\jarvis.ico"; Comment: "Jarvis - assistente de voz"; Tasks: desktopicon
+
+[Registry]
+; Se a pessoa ligou "Abrir o Jarvis junto com o Windows" na engrenagem, o desinstalador
+; apaga essa entrada. O instalador nao cria nada aqui (ValueType none + dontcreatekey).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Jarvis"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
